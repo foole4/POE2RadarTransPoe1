@@ -176,7 +176,7 @@ internal static class Recovery
         }
     }
 
-    private static string ReadStdWString(MemoryReader reader, nint addr)
+    internal static string ReadStdWString(MemoryReader reader, nint addr)
     {
         if (!reader.TryReadStruct<int>(addr + 0x10, out var len) || len <= 0 || len > 1024) return string.Empty;
         if (len < 8) return reader.ReadStringUtf16(addr, len);

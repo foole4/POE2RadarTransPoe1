@@ -13,7 +13,7 @@ internal static class Poe1Check
             return 2;
         }
 
-        Console.WriteLine("Enter a PoE1 zone, open the map (Tab), then press Enter here.");
+        Console.WriteLine("PoE1 check v2: stand still in a safe zone, then press Enter here.");
         if (Console.ReadLine() is null) return 2;
         string[] names = ["PathOfExile", "PathOfExileSteam", "PathOfExile_x64",
             "PathOfExile_x64Steam", "PathOfExile_KG", "PathOfExileEGS"];
@@ -56,16 +56,7 @@ internal static class Poe1Check
             Console.WriteLine($"PoE1 candidate: {game.ProcessName} PID {pid}, version {FileVersionInfo.GetVersionInfo(selected).FileVersion}");
             Console.WriteLine($"Module base 0x{game.MainModuleBase:X}, size 0x{game.MainModuleSize:X}");
             var reader = new MemoryReader(game);
-            int recovery = Recovery.Run(game, reader, deep: false, rootOnly: false);
-            Console.WriteLine($"Recovery exit: {recovery}. Candidates are not applied automatically.");
-            Console.WriteLine("Checking the current PoE2 reader independently:");
-            int smoke = RecoveryVerify.Smoke(game, reader, coreOnly: false);
-            if (smoke == 0) RecoveryVerify.Run(game, reader);
-            var result = smoke == 0 ? "Sample passed. Compare area and player data with the game."
-                : "Current PoE2 layout not confirmed. Review the recovery report.";
-            Console.WriteLine(result);
-            terminal.WriteLine(result);
-            return smoke;
+            return Poe1Probe.Run(reader, terminal);
         }
         catch (Exception ex)
         {
