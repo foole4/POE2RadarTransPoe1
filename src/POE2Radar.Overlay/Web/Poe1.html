@@ -63,6 +63,7 @@ footer{padding:0 0 30px}kbd{font:12px Consolas,monospace;color:var(--text);backg
 <section class="map">
 <div class="toolbar"><h2>Карта</h2><div class="row"><button id="near" class="active">Вокруг игрока</button><button id="all">Вся зона</button></div></div>
 <div class="view"><canvas id="map" aria-label="Карта проходимости и метки объектов"></canvas><div id="empty"></div></div>
+<div class="toolbar"><label><input type="checkbox" data-key="exitRoute">Путь к ближайшему выходу</label><span id="routeStatus" style="color:var(--gold)"></span></div>
 <div class="key" id="legend"></div>
 </section>
 <section>
@@ -187,7 +188,7 @@ function list(){
 function paint(){
   const canvas=$('map'),ctx=canvas.getContext('2d'),w=canvas.clientWidth,h=canvas.clientHeight,dpr=devicePixelRatio;
   canvas.width=w*dpr;canvas.height=h*dpr;ctx.scale(dpr,dpr);
-  if(!frame?.code||!settings)return;
+  if(!frame?.code||!settings){$('routeStatus').textContent='';return}
   const a=Math.cos(38.7*Math.PI/180),b=Math.sin(38.7*Math.PI/180);
   const fit=overview&&frame.width;
   const scale=fit?Math.min((w-30)/a,(h-30)/b)/(frame.width+frame.height):settings.panelScale;
@@ -196,6 +197,20 @@ function paint(){
   if(terrain&&settings.terrain){
     ctx.save();ctx.transform(a*scale,-b*scale,-a*scale,-b*scale,...project(0,0));
     ctx.drawImage(terrain,0,0);ctx.restore();
+  }
+  const route=settings.exitRoute ? frame.route : null;
+  const messages={noMap:'Ожидание сетки',offGrid:'Игрок вне сетки',planning:'Поиск пути…',
+    searching:'Выходы пока не найдены',unreachable:'Нет доступного пути',arrived:'Вы у выхода'};
+  $('routeStatus').textContent=route ? (messages[route.status] || Math.round(route.distance)+' клеток · найдено выходов '+route.exits) : '';
+  if(route?.points.length){
+    ctx.beginPath();
+    ctx.moveTo(...project(frame.x,frame.y));
+    for(const cell of route.points.slice(1))ctx.lineTo(...project(cell.x+.5,cell.y+.5));
+    ctx.lineJoin='round';ctx.lineCap='round';
+    ctx.lineWidth=5;ctx.strokeStyle='#100e0acc';ctx.stroke();
+    ctx.lineWidth=2.5;ctx.strokeStyle='#ffbf4c';ctx.stroke();
+    const end=route.points.at(-1);
+    ctx.beginPath();ctx.arc(...project(end.x+.5,end.y+.5),10,0,Math.PI*2);ctx.stroke();
   }
   function marker(key,u,v){
     const s=settings.styles[key];if(!s.visible)return;

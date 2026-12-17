@@ -77,6 +77,7 @@ internal static class Poe1Radar
             {
                 long nextReport = 0;
                 bool visible = false;
+                var router = new POE2Radar.Core.Pathfinding.Poe1ExitRouter();
                 var toggle = new Poe1MapToggle();
                 long nextFrame = 0;
                 static bool Down(int key) => OverlayNative.GetAsyncKeyState(key) < 0;
@@ -91,6 +92,9 @@ internal static class Poe1Radar
                     if (now < nextFrame && visible == active) { Thread.Sleep(10); continue; }
                     nextFrame = now + (active ? 55 : 400);
                     var frame = live.Sample(now);
+                    var settings = site.Settings;
+                    if (frame != null && settings.ExitRoute)
+                        frame = frame with { Route = router.Update(frame) };
                     site.Publish(frame, live.Status, toggle.Open);
                     if (!active || !window.TrackGameWindow(hwnd))
                     {
@@ -106,9 +110,10 @@ internal static class Poe1Radar
                         Report(frame == null ? live.Status :
                             $"{frame.Code} grid={frame.Grid} tree=+0x{frame.TreeOffset:X} objects={frame.Objects.Count} " +
                             $"located={frame.Objects.Count(o => o.Grid != null)} gridVector=+0x{frame.GridOffset:X} " +
-                            $"terrain={frame.Map?.Width ?? 0}x{frame.Map?.Height ?? 0} {live.Diagnostics}");
+                            $"terrain={frame.Map?.Width ?? 0}x{frame.Map?.Height ?? 0} {live.Diagnostics} " +
+                            $"route={frame.Route?.Status ?? "off"} exits={frame.Route?.Exits ?? 0} length={frame.Route?.Distance:F1}");
                     }
-                    panel.Draw(frame, live.Status, site.Settings, toggle.Open);
+                    panel.Draw(frame, live.Status, settings, toggle.Open);
                 }
             }
             finally { Console.CancelKeyPress -= cancel; }
@@ -199,6 +204,26 @@ internal static class Poe1Radar
                     }
                 }
             }
+            if (f.Route is { Points.Length: > 0 } route)
+            {
+                var previousPoint = center;
+                rt.PushAxisAlignedClip(bounds, AntialiasMode.Aliased);
+                try
+                {
+                    foreach (var cell in route.Points.AsSpan(1))
+                    {
+                        var pixel = XY.Transform(new XY(cell.X + .5f, cell.Y + .5f), transform);
+                        brush.Color = new Color4(.04f, .025f, .01f, .85f);
+                        rt.DrawLine(previousPoint, pixel, brush, 5f);
+                        brush.Color = Gold;
+                        rt.DrawLine(previousPoint, pixel, brush, 2.5f);
+                        previousPoint = pixel;
+                    }
+                    brush.Color = Gold;
+                    rt.DrawEllipse(new Ellipse(previousPoint, 10, 10), brush, 2);
+                }
+                finally { rt.PopAxisAlignedClip(); }
+            }
             var shown = f.Objects.Where(o => settings.Show(o.Path)).ToList();
             foreach (var dot in shown)
             {
@@ -225,7 +250,20 @@ internal static class Poe1Radar
             string count = f.TreeOffset == 0 ? "searching" : $"{shown.Count(o => o.Grid != null)}/{shown.Count}";
             Label($"Grid {geometry}  |  Plotted/total {count}", 428, Mint);
             int y = 450;
-            foreach (var dot in shown.OrderBy(o => o.Grid is { } p ? XY.DistanceSquared(p, f.Grid) : float.MaxValue).Take(4))
+            if (f.Route is { } result)
+            {
+                Label(result.Status switch
+                {
+                    "ready" => $"Exit: {result.Distance:F0} cells  |  Found: {result.Exits}",
+                    "arrived" => "At exit",
+                    "planning" => "Finding shortest route...",
+                    "unreachable" => "No reachable exit",
+                    "searching" => "No exit discovered",
+                    _ => "Waiting for walkable grid"
+                }, y, Gold);
+                y += 18;
+            }
+            foreach (var dot in shown.OrderBy(o => o.Grid is { } p ? XY.DistanceSquared(p, f.Grid) : float.MaxValue).Take(f.Route == null ? 4 : 3))
             {
                 var dist = dot.Grid is { } p ? $"{XY.Distance(p, f.Grid),4:F0}" : "   ?";
                 Label($"{dist}  {dot.Path.Split('/').Last()}", y, White);

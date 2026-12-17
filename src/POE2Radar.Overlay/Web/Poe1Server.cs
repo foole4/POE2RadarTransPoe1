@@ -115,7 +115,7 @@ public sealed class Poe1Server : IDisposable
             case "/state":
                 Send(new
                 {
-                    session, view.Status, view.MapOpen, frame?.Code, frame?.Name, frame?.Generation,
+                    session, view.Status, view.MapOpen, frame?.Code, frame?.Name, frame?.Generation, frame?.Route,
                     x = frame?.Grid.X, y = frame?.Grid.Y, width = frame?.Map?.Width, height = frame?.Map?.Height,
                     tree = frame?.TreeOffset, gridVector = frame?.GridOffset,
                     objects = frame?.Objects.Select(d => new

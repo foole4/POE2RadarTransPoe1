@@ -8,6 +8,7 @@ public sealed record Poe1Settings
     public bool Tab { get; init; } = true;
     public bool Terrain { get; init; } = true;
     public bool HideDoodads { get; init; } = true;
+    public bool ExitRoute { get; init; } = true;
     public bool Labels { get; init; }
     public float Scale { get; init; } = 1;
     public int OffsetX { get; init; }

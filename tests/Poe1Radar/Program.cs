@@ -109,6 +109,38 @@ Check(Poe1Settings.Category("Metadata/Monsters/Spider") == "monster" &&
     Poe1Settings.Category("Metadata/Chests/StrongBox") == "chest" &&
     Poe1Settings.Category("Metadata/MiscellaneousObjects/AreaTransition") == "transition", "entity categories");
 
+Poe1Live.Dot Exit(int x, int y) => new("Metadata/MiscellaneousObjects/AreaTransition", new XY(x+.5f,y+.5f));
+var router = new POE2Radar.Core.Pathfinding.Poe1ExitRouter();
+var ground = Enumerable.Repeat((byte)1, 9 * 7).ToArray();
+for (int y = 0; y < 6; y++) ground[y * 9 + 3] = 0;
+var maze = f with
+{
+    Map = new Poe2Live.TerrainData(ground, 9, 7), Grid = new XY(2.5f, 1.5f),
+    Objects = [new("Metadata/Waypoints/Waypoint", new XY(2,1)),
+        new("Metadata/Portals/Portal",new XY(2,1))]
+};
+Check(router.Update(maze).Status == "searching", "ignore waypoints and portals");
+maze = maze with { Objects = [Exit(4,1)] };
+Check(router.Update(maze, 1).Status == "planning", "bounded incremental routing");
+var detour = router.Update(maze);
+Check(detour.Status == "ready" && detour.Distance == 12 && detour.Points.Any(p => p.Y == 6),
+    "follow the passage around a wall");
+maze = maze with { Objects = [Exit(2,5), Exit(2,5)] };
+var shortest = router.Update(maze);
+Check(shortest.Exits == 2 && shortest.Distance == 4 && shortest.Points[^1] == new POE2Radar.Core.Pathfinding.PathCell(2,5),
+    "select shortest reachable route and deduplicate exits");
+Check(router.Update(maze with { Objects = [], Grid = new XY(4.5f, 2.5f) }).Distance == 1,
+    "remember unloaded exits and reroute after movement");
+Check(router.Update(maze with { Grid = new XY(2.5f, 5.5f) }).Status == "arrived", "arrival");
+Check(router.Update(maze with { Generation = maze.Generation+1, Objects = [] }).Status == "searching",
+    "forget exits on zone change");
+var corner = maze with { Grid = new XY(.5f,.5f), Objects = [Exit(1,1)],
+    Map = new Poe2Live.TerrainData([1,0,0,1], 2, 2) };
+Check(router.Update(corner).Status == "unreachable", "cannot cross a diagonal corner");
+Check(router.Update(corner with { Map = new Poe2Live.TerrainData([1,1,1,0],2,2) }).Distance == 1,
+    "stop beside blocked door");
+Check(router.Update(corner with { Map = null }).Status == "noMap", "no stale path without terrain");
+
 var directory = Directory.CreateTempSubdirectory("poe1-site-");
 try
 {
@@ -118,13 +150,15 @@ try
     portProbe.Stop();
     using (var server = new Poe1Server(directory.FullName, port))
     {
-        server.Publish(f, "Tracking", true);
+        server.Publish(f with { Route = shortest }, "Tracking", true);
         server.Start();
         using var http = new HttpClient { BaseAddress = new Uri(server.Url) };
         Check((await http.GetStringAsync("/")).Contains("Маркеры"), "embedded dashboard");
         var state = await http.GetFromJsonAsync<System.Text.Json.JsonElement>("/state");
         Check(state.GetProperty("objects")[0].GetProperty("category").GetString() == "monster" &&
             state.GetProperty("mapOpen").GetBoolean(), "live dashboard state");
+        Check(state.GetProperty("route").GetProperty("points")[1].GetProperty("y").GetInt32() == 5,
+            "dashboard route geometry");
         string session = state.GetProperty("session").GetString()!;
         var bits = await http.GetByteArrayAsync($"/api/terrain?id={session}-{f.Generation}");
         Check((bits[286 / 8] & (1 << (286 % 8))) != 0, "packed dashboard geometry");
