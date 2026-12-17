@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using POE2Radar.Core;
 using POE2Radar.Core.Game;
+using MapProjection = POE2Radar.Core.Pathfinding.MapProjection;
 using Vortice.Direct2D1;
 using Vortice.DirectWrite;
 using Vortice.Mathematics;
@@ -57,7 +58,7 @@ internal static class Poe1Radar
             if (game.MainModuleSize < Poe1Live.Slot + 8) throw new InvalidOperationException("Unsupported Steam build.");
             var live = new Poe1Live(new MemoryReader(game).TryReadBytes, game.MainModuleBase);
             using var window = OverlayWindow.Create();
-            using var panel = new Panel(window);
+            using var panel = new Panel(window, args.Contains("--top-down"));
             using var stop = new CancellationTokenSource();
             ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; stop.Cancel(); };
             Console.CancelKeyPress += cancel;
@@ -101,7 +102,7 @@ internal static class Poe1Radar
         }
     }
 
-    sealed class Panel(OverlayWindow window) : IDisposable
+    sealed class Panel(OverlayWindow window, bool topDown) : IDisposable
     {
         readonly TerrainBitmap terrain = new(window.RenderTarget);
         readonly ID2D1SolidColorBrush brush = window.RenderTarget.CreateSolidColorBrush(new Color4(1, 1, 1, 1));
@@ -140,29 +141,38 @@ internal static class Poe1Radar
         {
             var rt = window.RenderTarget;
             Label($"{f.Code}   X {f.Grid.X:F1}   Y {f.Grid.Y:F1}", 76, White);
-            const float scale = 2, radius = 80;
+            const float scale = 2;
             XY center = new(192, 260);
+            var transform = MapProjection.PanelTransform(f.Grid, center, scale, topDown);
             brush.Color = new Color4(.015f, .025f, .04f, .95f);
             rt.FillRectangle(new Vortice.RawRectF(32, 100, 352, 420), brush);
             if (f.Map is { } map)
             {
                 terrain.EnsureBuiltRaw(map.Walkable, map.Width, map.Height, f.Generation, false,
                     new(118, 94, 59, 190, 245, 207, 141, 245));
-                var start = XY.Max(XY.Zero, f.Grid - new XY(radius));
-                var end = XY.Min(new XY(map.Width, map.Height), f.Grid + new XY(radius));
-                var size = end - start;
-                var origin = center + (start - f.Grid) * scale;
-                if (terrain.Bitmap is { } bmp && size.X > 0 && size.Y > 0)
-                    rt.DrawBitmap(bmp, new Rect(origin.X, origin.Y, size.X * scale, size.Y * scale),
-                        1f, BitmapInterpolationMode.NearestNeighbor, new Rect(start.X, start.Y, size.X, size.Y));
+                if (terrain.Bitmap is { } bmp)
+                {
+                    var previous = rt.Transform;
+                    rt.PushAxisAlignedClip(new Vortice.RawRectF(32, 100, 352, 420), AntialiasMode.Aliased);
+                    try
+                    {
+                        rt.Transform = transform;
+                        rt.DrawBitmap(bmp, 1f, BitmapInterpolationMode.Linear, new Rect(0, 0, map.Width, map.Height));
+                    }
+                    finally
+                    {
+                        rt.Transform = previous;
+                        rt.PopAxisAlignedClip();
+                    }
+                }
             }
             foreach (var dot in f.Objects)
             {
                 if (dot.Grid is not { } point) continue;
-                var delta = point - f.Grid;
-                if (Math.Abs(delta.X) > radius - 2 || Math.Abs(delta.Y) > radius - 2) continue;
+                var pixel = XY.Transform(point, transform);
+                if (pixel.X is < 35 or > 349 || pixel.Y is < 103 or > 417) continue;
                 brush.Color = dot.Path.StartsWith("Metadata/Monsters/", StringComparison.Ordinal) ? Red : Gold;
-                rt.FillEllipse(new Ellipse(center + delta * scale, 2.5f, 2.5f), brush);
+                rt.FillEllipse(new Ellipse(pixel, 2.5f, 2.5f), brush);
             }
             brush.Color = Mint;
             rt.FillEllipse(new Ellipse(center, 4, 4), brush);

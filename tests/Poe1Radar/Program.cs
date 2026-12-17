@@ -80,3 +80,14 @@ Position(player + 0x2120, 10.5f, 12.5f);
 Encoding.Unicode.GetBytes("1_2_2\0").CopyTo(mem, 0x15000);
 Put(area + 0xB88, 0);
 Check(live.Sample(700) is { Map: null, Objects.Count: 0, Code: "1_2_2" }, "discard stale zone data");
+
+var playerGrid = new XY(286.5f, 580.5f);
+var center = new XY(192, 260);
+var iso = POE2Radar.Core.Pathfinding.MapProjection.PanelTransform(playerGrid, center, 2);
+Check(XY.Distance(XY.Transform(playerGrid, iso), center) < .001f, "isometric player centered");
+var right = XY.Transform(playerGrid + new XY(10, -10), iso);
+var up = XY.Transform(playerGrid + new XY(10, 10), iso);
+Check(right.X > center.X && Math.Abs(right.Y - center.Y) < .001f &&
+    up.Y < center.Y && Math.Abs(up.X - center.X) < .001f, "isometric map axes");
+var flat = POE2Radar.Core.Pathfinding.MapProjection.PanelTransform(playerGrid, center, 2, topDown: true);
+Check(XY.Transform(playerGrid + new XY(3, 4), flat) == center + new XY(6, 8), "legacy top-down axes");

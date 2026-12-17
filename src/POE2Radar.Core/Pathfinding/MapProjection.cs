@@ -46,4 +46,16 @@ public static class MapProjection
         var md = GridDeltaToMapDelta(d, mapScale, deltaWorldZ);
         return new Vector2 { X = mapCenter.X + md.X, Y = mapCenter.Y + md.Y };
     }
+
+    /// <summary>Flat grid to panel pixels. Use the same matrix for bitmap and marker positions.</summary>
+    public static System.Numerics.Matrix3x2 PanelTransform(System.Numerics.Vector2 player,
+        System.Numerics.Vector2 center, float scale, bool topDown = false)
+    {
+        var x = GridDeltaToMapDelta(new Vector2 { X = 1 }, scale);
+        var y = GridDeltaToMapDelta(new Vector2 { Y = 1 }, scale);
+        var basis = topDown ? System.Numerics.Matrix3x2.CreateScale(scale)
+            : new System.Numerics.Matrix3x2(x.X, x.Y, y.X, y.Y, 0, 0);
+        basis.Translation = center - System.Numerics.Vector2.TransformNormal(player, basis);
+        return basis;
+    }
 }
