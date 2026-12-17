@@ -1,6 +1,8 @@
 using POE2Radar.Core;
 using POE2Radar.Overlay;
 
+if (args.Contains("--poe1")) return Poe1Radar.Run(args);
+
 Console.WriteLine("POE2Radar — map/radar overlay");
 Console.WriteLine("=============================");
 
