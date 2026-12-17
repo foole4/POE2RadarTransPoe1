@@ -11,9 +11,10 @@ public sealed class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
     public const int Slot = 0x46421C0, Current = 0x10, Area = 0x218, Info = 0xC0, Character = 0x980;
     public sealed record Dot(string Path, XY? Grid);
     public sealed record Frame(string Code, XY Grid, IReadOnlyList<Dot> Objects,
-        Poe2Live.TerrainData? Map, int TreeOffset, int GridOffset, uint Generation);
+        Poe2Live.TerrainData? Map, int TreeOffset, int GridOffset, uint Generation, string Name);
 
     (nint Area, nint Player, string Code) zone;
+    string areaName = "";
     int treeOffset, gridOffset;
     long nextSearch, nextObjects;
     uint generation;
@@ -113,6 +114,20 @@ public sealed class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
         {
             zone = (area, player, code);
             generation++;
+            // The name following the code may be absent or localized on a different build.
+            var label = Text(Ptr(Ptr(area + Info) + 8), 96);
+            areaName = label.Length is >= 2 and < 96 && label.Any(char.IsLetter) &&
+                !label.Any(char.IsControl) && !label.Contains('/') && !label.Contains('_') &&
+                !label.Contains('�') && label != code ? label : code switch
+                {
+                    "1_1_town" => "Lioneye's Watch",
+                    "1_2_town" => "The Forest Encampment",
+                    "1_2_2" => "The Old Fields",
+                    "1_2_2a" => "The Den",
+                    "1_3_town" => "The Sarn Encampment",
+                    "1_4_town" => "Highgate",
+                    _ => code
+                };
             map = null;
             objects = [];
             treeOffset = gridOffset = 0;
@@ -161,7 +176,7 @@ public sealed class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
             return null;
         }
         Status = "Tracking";
-        return new(code, grid, objects, map, treeOffset, gridOffset, generation);
+        return new(code, grid, objects, map, treeOffset, gridOffset, generation, areaName);
     }
 
     // A valid MSVC map must include this exact character, even if Entity.Id moved.

@@ -1,3 +1,7 @@
+using POE2Radar.Overlay.Web;
+using System.Net.Http.Json;
+using System.Net;
+using System.Net.Sockets;
 using POE2Radar.Core.Game;
 using System.Text;
 using XY = System.Numerics.Vector2;
@@ -91,3 +95,63 @@ Check(right.X > center.X && Math.Abs(right.Y - center.Y) < .001f &&
     up.Y < center.Y && Math.Abs(up.X - center.X) < .001f, "isometric map axes");
 var flat = POE2Radar.Core.Pathfinding.MapProjection.PanelTransform(playerGrid, center, 2, topDown: true);
 Check(XY.Transform(playerGrid + new XY(3, 4), flat) == center + new XY(6, 8), "legacy top-down axes");
+
+Check(f.Name == "The Forest Encampment", "area name fallback");
+Put(0x14008, 0x16000);
+Encoding.Unicode.GetBytes("The Den").CopyTo(mem, 0x16000);
+Encoding.Unicode.GetBytes("1_2_2a\0").CopyTo(mem, 0x15000);
+Check(live.Sample(900)!.Name == "The Den", "client area name");
+var settings = new Poe1Settings();
+Check(settings.Valid() && !settings.Show("Metadata/Misc/DoodadNoBlocking") &&
+    (settings with { HideDoodads = false }).Show("Metadata/Misc/DoodadNoBlocking"), "decoration toggle");
+Check(Poe1Settings.Category("Metadata/Monsters/Spider") == "monster" &&
+    Poe1Settings.Category("Metadata/NPC/Yeena") == "npc" &&
+    Poe1Settings.Category("Metadata/Chests/StrongBox") == "chest" &&
+    Poe1Settings.Category("Metadata/MiscellaneousObjects/AreaTransition") == "transition", "entity categories");
+
+var directory = Directory.CreateTempSubdirectory("poe1-site-");
+try
+{
+    using var portProbe = new TcpListener(IPAddress.Loopback, 0);
+    portProbe.Start();
+    var port = ((IPEndPoint)portProbe.LocalEndpoint).Port;
+    portProbe.Stop();
+    using (var server = new Poe1Server(directory.FullName, port))
+    {
+        server.Publish(f, "Tracking", true);
+        server.Start();
+        using var http = new HttpClient { BaseAddress = new Uri(server.Url) };
+        Check((await http.GetStringAsync("/")).Contains("Маркеры"), "embedded dashboard");
+        var state = await http.GetFromJsonAsync<System.Text.Json.JsonElement>("/state");
+        Check(state.GetProperty("objects")[0].GetProperty("category").GetString() == "monster" &&
+            state.GetProperty("mapOpen").GetBoolean(), "live dashboard state");
+        string session = state.GetProperty("session").GetString()!;
+        var bits = await http.GetByteArrayAsync($"/api/terrain?id={session}-{f.Generation}");
+        Check((bits[286 / 8] & (1 << (286 % 8))) != 0, "packed dashboard geometry");
+        Task<HttpResponseMessage> Post(Poe1Settings value) => http.PostAsync("/api/settings",
+            new StringContent(System.Text.Json.JsonSerializer.Serialize(value, System.Text.Json.JsonSerializerOptions.Web),
+                Encoding.UTF8, "application/json"));
+        Check((await Post(settings)).StatusCode == HttpStatusCode.Forbidden, "reject missing origin");
+        http.DefaultRequestHeaders.Add("Origin", server.Url.TrimEnd('/'));
+        Check((await Post(settings with { Scale = 50 })).StatusCode == HttpStatusCode.BadRequest,
+            "reject extreme scale");
+        settings.Styles["monster"] = new("#445566", 7, false);
+        Check((await Post(settings)).IsSuccessStatusCode &&
+            !server.Settings.Show("Metadata/Monsters/Test"), "apply settings");
+    }
+    using var restored = new Poe1Server(directory.FullName, port);
+    Check(restored.Settings.Styles["monster"] == settings.Styles["monster"], "restore settings");
+}
+finally { directory.Delete(true); }
+
+var toggle = new POE2Radar.Overlay.Poe1MapToggle();
+toggle.Update(true, false, false, false);
+Check(toggle.Update(true, true, false, false) && !toggle.Update(true, true, false, false) && toggle.Open,
+    "single Tab edge while held");
+toggle.Update(true, false, false, false);
+toggle.Update(true, true, false, true);
+toggle.Update(false, false, false, false);
+toggle.Update(true, true, false, false);
+Check(toggle.Open, "Alt+Tab and focus change ignored");
+toggle.Update(true, false, false, false);
+Check(toggle.Update(true, false, true, false) && !toggle.Open, "manual F8 sync");

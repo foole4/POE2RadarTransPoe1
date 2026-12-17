@@ -989,7 +989,7 @@ public sealed class ApiServer : IDisposable
     private static float Dist(System.Numerics.Vector2 a, System.Numerics.Vector2 b)
         => (a - b).Length();
 
-    private static void Write(HttpListenerContext ctx, int status, string body)
+    internal static void Write(HttpListenerContext ctx, int status, string body)
     {
         var bytes = Encoding.UTF8.GetBytes(body);
         ctx.Response.StatusCode = status;
@@ -1002,7 +1002,7 @@ public sealed class ApiServer : IDisposable
         ctx.Response.OutputStream.Close();
     }
 
-    private static void WriteHtml(HttpListenerContext ctx, string html)
+    internal static void WriteHtml(HttpListenerContext ctx, string html)
     {
         var bytes = Encoding.UTF8.GetBytes(html);
         ctx.Response.StatusCode = 200;
@@ -1013,7 +1013,7 @@ public sealed class ApiServer : IDisposable
         ctx.Response.OutputStream.Close();
     }
 
-    private static void TryWrite(HttpListenerContext ctx, int status, string body)
+    internal static void TryWrite(HttpListenerContext ctx, int status, string body)
     {
         try { Write(ctx, status, body); } catch { /* client gone */ }
     }

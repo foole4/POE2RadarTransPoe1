@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PoE 1 · Радар</title>
+<style>
+:root{color-scheme:dark;--bg:#100f0e;--paper:#1b1917;--gold:#e9be77;--text:#f5ead5;--dim:#b0a597;--line:#3b342c;--green:#82d8b9}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 20% 0,#30231977,transparent 60%),var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",sans-serif}
+main,header{width:min(1420px,94%);margin:auto}
+header,.row,.tabs,.toolbar,.stats,.key{display:flex;align-items:center;gap:12px}
+header{height:74px;border-bottom:1px solid var(--line)}
+svg{color:var(--gold)}strong,h1,h2{font-family:Georgia,serif;font-weight:400;margin:0}
+strong{font-size:23px;letter-spacing:1px}h1{font-size:clamp(26px,3vw,42px)}h2{font-size:22px}
+small,.hint,footer{color:var(--dim);font-size:13px}
+.tag,th{font:600 11px/1.5 "Segoe UI",sans-serif;letter-spacing:1.55px;text-transform:uppercase;color:var(--gold)}
+.right{margin-left:auto}#connection{color:var(--green)}#connection:before{content:"";display:inline-block;background:currentColor;width:7px;height:7px;margin-right:8px;border-radius:50%;box-shadow:0 0 9px currentColor}
+.hero{margin:25px 0 20px;display:flex;justify-content:space-between;gap:15px;align-items:end;flex-wrap:wrap}
+.stats{gap:24px}.stats div{border-left:1px solid var(--line);padding-left:22px}.stats b{display:block;font:17px/1.7 Consolas,monospace}
+.layout{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(385px,1fr);gap:18px}
+section{border:1px solid var(--line);border-radius:10px;background:var(--paper);overflow:hidden;min-width:0}
+.map{display:flex;flex-direction:column}.toolbar{padding:14px 18px;justify-content:space-between;flex-wrap:wrap}
+.view{position:relative;flex:1;min-height:368px;background:#0e1316;background-image:linear-gradient(#76939e0c 1px,transparent 1px),linear-gradient(90deg,#76939e0c 1px,transparent 1px);background-size:32px 32px;border-block:1px solid var(--line)}
+canvas{position:absolute;width:100%;height:100%}
+#empty{position:absolute;inset:45% 0 auto;text-align:center;color:var(--dim);pointer-events:none}
+.key{flex-wrap:wrap;padding:14px 18px;gap:10px 17px;font-size:12px;color:var(--dim)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+button,input,select{font:inherit;color:inherit;accent-color:var(--gold)}
+button,select,input[type=search],input[type=number]{background:#121110;border:1px solid #494036;border-radius:5px;padding:7px 11px}
+button,select,input[type=range],input[type=checkbox],input[type=color]{cursor:pointer}
+button:hover,button.active{color:var(--gold);border-color:#a08253;background:#352a1c}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--gold)}
+.tabs{padding:15px 18px 0;gap:3px;border-bottom:1px solid var(--line)}
+.tabs button{border:0;background:none;border-radius:0;padding:6px 14px 14px;color:var(--dim);border-bottom:2px solid transparent}
+.tabs button.active{color:var(--gold);border-bottom-color:var(--gold)}
+.content{padding:16px 20px}.style{display:grid;grid-template-columns:1fr 35px 82px 27px;gap:12px;align-items:center;border-bottom:1px solid #332d27;padding:10px 0}
+.style input[type=range]{width:100%}input[type=color]{width:32px;height:28px;padding:1px;background:none;border:1px solid #594a36;border-radius:5px}
+input[type=checkbox]{width:16px;height:16px;margin:0 9px 0 0;vertical-align:-3px}
+output{color:var(--gold);font:14px Consolas,monospace;text-align:right}
+.toggle{display:block;margin:14px 0}.calibrate{display:grid;grid-template-columns:1fr 30% 78px;gap:12px;align-items:center;margin:13px 0}.calibrate input{min-width:0;width:100%}
+input[type=number]{padding:5px}
+.save{padding:12px 20px;border-top:1px solid var(--line);color:var(--green);font-size:13px}
+#saved.error,#connection.off{color:#ff9684}
+.list{margin:18px 0}.tablebox{overflow:auto;max-height:465px}table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:left}
+td,th{padding:10px 18px;border-bottom:1px solid var(--line)}th{position:sticky;top:0;background:#221e19;z-index:1}
+td:nth-child(n+3),code{font:13px Consolas,monospace;color:var(--dim)}
+tbody tr:hover{background:#28231d}td:first-child{max-width:440px;overflow:hidden;text-overflow:ellipsis}
+footer{padding:0 0 30px}kbd{font:12px Consolas,monospace;color:var(--text);background:#302a24;border:1px solid #564b3d;padding:2px 6px;border-radius:4px}
+@media(max-width:920px){.layout{grid-template-columns:1fr}.stats{gap:12px}.stats div{padding-left:10px}.stats b{font-size:14px}.view{min-height:320px}.toolbar .row{flex-wrap:wrap}header small{display:none}}
+@media(max-width:480px){.style{grid-template-columns:1fr 32px 56px 20px;gap:6px}.tabs button{padding-inline:8px}.stats{flex-wrap:wrap}strong{font-size:18px}header{gap:7px}.content{padding:12px}.calibrate{grid-template-columns:1fr 22% 68px}}
+</style>
+</head>
+<body>
+<header>
+<svg width="40" height="44" viewBox="0 0 40 44" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="20" cy="22" r="16"/><circle cx="20" cy="22" r="12" opacity=".45"/><path d="M20 1L24 18 39 22 24 26 20 43 16 26 1 22 16 18Z"/><path d="M20 7V37M6 22H34M10 12L30 32M10 32L30 12"/><circle cx="20" cy="22" r="3" fill="#171411"/></svg>
+<strong>PoE 1 · Радар</strong><small>Steam</small><span class="right" id="connection">Подключение</span>
+</header>
+<main>
+<div class="hero"><div><div class="tag" id="areaCode">Локация</div><h1 id="area">Ожидание персонажа</h1></div>
+<div class="stats"><div><small>Позиция X / Y</small><b id="pos">—</b></div><div><small>Сетка</small><b id="grid">—</b></div><div><small>С координатами</small><b id="located">—</b></div></div></div>
+<div class="layout">
+<section class="map">
+<div class="toolbar"><h2>Карта</h2><div class="row"><button id="near" class="active">Вокруг игрока</button><button id="all">Вся зона</button></div></div>
+<div class="view"><canvas id="map" aria-label="Карта проходимости и метки объектов"></canvas><div id="empty"></div></div>
+<div class="key" id="legend"></div>
+</section>
+<section>
+<div class="tabs"><button class="active" data-pane="markers">Маркеры</button><button data-pane="projection">Карта и Tab</button></div>
+<div class="content" id="markers">
+<div class="row"><span class="hint">Видимость и цвет</span><span class="right hint">Радиус, пикс.</span></div>
+<div id="styles"></div>
+<label class="toggle"><input type="checkbox" data-key="hideDoodads">Скрыть декорации DoodadNoBlocking</label>
+<label class="toggle"><input type="checkbox" data-key="labels">Названия объектов на карте Tab</label>
+</div>
+<div class="content" id="projection" hidden>
+<label class="toggle"><input type="checkbox" data-key="panel">Малая панель в игре</label>
+<label class="toggle"><input type="checkbox" data-key="tab">Показывать поверх карты по Tab</label>
+<label class="toggle"><input type="checkbox" data-key="terrain">Показать проходимость</label>
+<div id="ranges"></div>
+<div class="hint">Начните с закрытой карты. В игре <kbd>Tab</kbd> переключает карту, <kbd>F8</kbd> переключает только оверлей. После изменения масштаба или сдвига карты подстройте значения вручную.</div>
+</div>
+<div class="row save"><span role="status" id="saved">Загрузка…</span><button class="right" id="reset">По умолчанию</button></div>
+</section>
+</div>
+<section class="list">
+<div class="toolbar"><div class="row"><h2>Объекты</h2><small id="total"></small></div>
+<div class="row"><label><input type="checkbox" id="hiddenRows">Включая скрытые</label><select id="kind" aria-label="Категория"><option value="">Все категории</option></select><input id="query" type="search" placeholder="Имя или путь" aria-label="Поиск объектов"></div></div>
+<div class="tablebox"><table><thead><tr><th>Объект</th><th>Категория</th><th>Клеток</th><th>X / Y</th><th>Путь</th></tr></thead><tbody id="rows"></tbody></table></div>
+</section>
+<footer id="diagnostics"></footer>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const names={player:'Игрок',monster:'Монстры',npc:'NPC',chest:'Сундуки',transition:'Переходы',other:'Прочее'};
+const sliders={scale:['Масштаб Tab',0.1,5,.01],offsetX:['Сдвиг X, px',-1500,1500,1],offsetY:['Сдвиг Y, px',-1500,1500,1],opacity:['Плотность слоя Tab',0,1,.01],panelScale:['Масштаб панели',.5,6,.1]};
+let settings,frame,terrain,terrainId='',overview=false,saveTimer,revision=0,queue=Promise.resolve();
+async function get(url,options){
+  const response=await fetch(url,options);
+  if(!response.ok) throw Error(response.status);
+  return response.json();
+}
+function status(message,error=false){
+  $('saved').textContent=message;
+  $('saved').classList.toggle('error',error);
+}
+function changed(){
+  paint(); list(); legend();
+  const id=++revision;
+  status('Сохранение…');
+  clearTimeout(saveTimer);
+  saveTimer=setTimeout(()=>{
+    const body=JSON.stringify(settings);
+    queue=queue.then(()=>get('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body}))
+      .then(()=>{if(id===revision)status('Сохранено')})
+      .catch(()=>{if(id===revision)status('Не удалось сохранить',true)});
+  },180);
+}
+function controls(){
+  $('styles').replaceChildren();
+  for(const [key,name] of Object.entries(names)){
+    const s=settings.styles[key], row=document.createElement('div');
+    row.className='style';
+    row.innerHTML='<label><input type="checkbox">'+name+'</label><input type="color" aria-label="Цвет · '+name+'"><input type="range" min="1" max="14" aria-label="Радиус · '+name+'"><output></output>';
+    const [check,color,size]=row.querySelectorAll('input'),out=row.querySelector('output');
+    check.checked=s.visible;color.value=s.color;size.value=out.value=s.size;
+    check.onchange=()=>{s.visible=check.checked;changed()};
+    color.oninput=()=>{s.color=color.value;changed()};
+    size.oninput=()=>{s.size=+size.value;out.value=size.value;changed()};
+    $('styles').append(row);
+  }
+  document.querySelectorAll('[data-key]').forEach(el=>{
+    el.checked=settings[el.dataset.key];
+    el.onchange=()=>{settings[el.dataset.key]=el.checked;changed()};
+  });
+  $('ranges').replaceChildren();
+  for(const [key,[name,min,max,step]] of Object.entries(sliders)){
+    const group=document.createElement('div');
+    group.className='calibrate'; group.textContent=name;
+    const inputs=['range','number'].map(type=>{
+      const el=Object.assign(document.createElement('input'),{type,min,max,step,value:settings[key]});
+      el.setAttribute('aria-label',name);group.append(el);return el;
+    });
+    for(const el of inputs){
+      el.oninput=()=>{
+        if(el.value===''||!el.validity.valid)return;
+        settings[key]=Number(el.value);
+        for(const other of inputs) if(other!==el)other.value=el.value;
+        changed();
+      };
+      el.onchange=()=>{el.value=settings[key]};
+    }
+    $('ranges').append(group);
+  }
+  legend();
+}
+function legend(){
+  $('legend').replaceChildren();
+  for(const [k,name] of Object.entries(names)){
+    const s=settings.styles[k],span=document.createElement('span'),dot=document.createElement('i');
+    dot.className='dot';dot.style.background=s.color;span.style.opacity=s.visible?1:.4;
+    span.append(dot,name);$('legend').append(span);
+  }
+}
+function shown(o){return settings.styles[o.category].visible && !(settings.hideDoodads && /DoodadNoBlocking/i.test(o.path))}
+function list(){
+  if(!settings)return;
+  const q=$('query').value.toLowerCase(),kind=$('kind').value;
+  const items=(frame?.objects||[]).filter(o=>($('hiddenRows').checked||shown(o))&&(!kind||o.category===kind)&&o.path.toLowerCase().includes(q))
+    .sort((a,b)=>(a.distance??Infinity)-(b.distance??Infinity));
+  $('total').textContent=items.length;
+  const fragment=document.createDocumentFragment();
+  for(const o of items){
+    const row=document.createElement('tr');
+    if(!shown(o))row.style.opacity=.55;
+    const cells=[o.path.split('/').pop(),names[o.category],o.distance?.toFixed(1)??'—',o.x==null?'—':o.x.toFixed(1)+' / '+o.y.toFixed(1),o.path];
+    for(const text of cells)row.insertCell().textContent=text;
+    row.cells[1].style.color=settings.styles[o.category].color;fragment.append(row);
+  }
+  if(!items.length){
+    const cell=document.createElement('td');cell.colSpan=5;cell.textContent='Нет подходящих объектов';
+    const row=document.createElement('tr');row.append(cell);fragment.append(row);
+  }
+  $('rows').replaceChildren(fragment);
+}
+function paint(){
+  const canvas=$('map'),ctx=canvas.getContext('2d'),w=canvas.clientWidth,h=canvas.clientHeight,dpr=devicePixelRatio;
+  canvas.width=w*dpr;canvas.height=h*dpr;ctx.scale(dpr,dpr);
+  if(!frame?.code||!settings)return;
+  const a=Math.cos(38.7*Math.PI/180),b=Math.sin(38.7*Math.PI/180);
+  const fit=overview&&frame.width;
+  const scale=fit?Math.min((w-30)/a,(h-30)/b)/(frame.width+frame.height):settings.panelScale;
+  const x=fit?frame.width/2:frame.x,y=fit?frame.height/2:frame.y;
+  const project=(u,v)=>[w/2+(u-x-v+y)*a*scale,h/2-(u-x+v-y)*b*scale];
+  if(terrain&&settings.terrain){
+    ctx.save();ctx.transform(a*scale,-b*scale,-a*scale,-b*scale,...project(0,0));
+    ctx.drawImage(terrain,0,0);ctx.restore();
+  }
+  function marker(key,u,v){
+    const s=settings.styles[key];if(!s.visible)return;
+    const [px,py]=project(u,v),r=fit?Math.max(1,s.size*.65):s.size;
+    ctx.beginPath();ctx.arc(px,py,r,0,Math.PI*2);ctx.fillStyle=s.color;ctx.fill();
+    ctx.strokeStyle='#090a0c';ctx.stroke();
+    if(key==='player'){ctx.beginPath();ctx.arc(px,py,r+5,0,Math.PI*2);ctx.strokeStyle=s.color;ctx.stroke()}
+  }
+  for(const o of frame.objects) if(o.x!=null&&shown(o))marker(o.category,o.x,o.y);
+  marker('player',frame.x,frame.y);
+}
+async function poll(){
+  try{
+    frame=await get('/state');
+    const id=frame.session+'-'+frame.generation;
+    if(id!==terrainId||!frame.width){terrain=null;terrainId=''}
+    $('connection').classList.remove('off');$('connection').textContent=frame.code?'В игре':'Ожидание';
+    $('area').textContent=frame.name||'Ожидание персонажа';
+    $('areaCode').textContent=frame.code||'Локация';
+    $('pos').textContent=frame.code?frame.x.toFixed(1)+' / '+frame.y.toFixed(1):'—';
+    $('grid').textContent=frame.width?frame.width+' × '+frame.height:'—';
+    $('located').textContent=frame.objects?frame.objects.filter(o=>o.x!=null).length+' / '+frame.objects.length:'—';
+    $('diagnostics').textContent='Tab '+(frame.mapOpen?'открыт':'закрыт')+'   ·   '+frame.status+'   ·   Объекты +0x'+(frame.tree||0).toString(16)+'   ·   Сетка +0x'+(frame.gridVector||0).toString(16);
+    $('empty').textContent=frame.code?'':'Войдите в локацию';
+    list();paint();
+    if(frame.width&&!terrain&&settings.terrain){
+      const res=await fetch('/api/terrain?id='+id);
+      if(res.ok){
+        const bytes=new Uint8Array(await res.arrayBuffer());
+        const image=document.createElement('canvas');image.width=frame.width;image.height=frame.height;
+        const c=image.getContext('2d'),data=c.createImageData(image.width,image.height);
+        const open=i=>bytes[i>>3]&(1<<(i&7));
+        for(let i=0;i<image.width*image.height;i++){
+          if(!open(i))continue;
+          const edge=!(open(i-1)&&open(i+1)&&open(i-image.width)&&open(i+image.width));
+          const n=i*4;data.data[n]=edge?128:46;data.data[n+1]=edge?183:73;data.data[n+2]=edge?204:86;data.data[n+3]=255;
+        }
+        c.putImageData(data,0,0);terrain=image;terrainId=id;paint();
+      }
+    }
+  }catch{
+    $('connection').textContent='Нет связи';$('connection').classList.add('off');
+    $('empty').textContent='Нет связи с радаром';frame=null;list();paint();
+  }finally{setTimeout(poll,700)}
+}
+for(const [key,name] of Object.entries(names))if(key!=='player')$('kind').add(new Option(name,key));
+for(const id of ['query','kind','hiddenRows'])$(id).oninput=list;
+for(const id of ['near','all'])$(id).onclick=()=>{
+  overview=id==='all';$('all').classList.toggle('active',overview);$('near').classList.toggle('active',!overview);paint();
+};
+document.querySelectorAll('[data-pane]').forEach(btn=>btn.onclick=()=>{
+  document.querySelectorAll('[data-pane]').forEach(b=>{b.classList.toggle('active',b===btn);$(b.dataset.pane).hidden=b!==btn});
+});
+$('reset').onclick=async()=>{
+  try{settings=await get('/api/defaults');controls();changed()}catch{status('Нет связи',true)}
+};
+window.onresize=paint;
+get('/api/settings').then(data=>{settings=data;controls();status('Автосохранение');poll()})
+  .catch(()=>status('Обновите страницу',true));
+</script>
+</body>
+</html>

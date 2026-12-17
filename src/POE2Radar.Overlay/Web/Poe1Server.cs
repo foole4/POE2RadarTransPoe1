@@ -1,0 +1,144 @@
+using System.Net;
+using System.Text.Json;
+using POE2Radar.Core.Game;
+using XY = System.Numerics.Vector2;
+
+namespace POE2Radar.Overlay.Web;
+
+// Only the render loop reads the game. HTTP requests get a complete, immutable frame.
+public sealed class Poe1Server : IDisposable
+{
+    sealed record Snapshot(Poe1Live.Frame? Frame, string Status, bool MapOpen);
+    static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict
+    };
+    static readonly string Page = ReadPage();
+    static string ReadPage()
+    {
+        using var reader = new StreamReader(typeof(Poe1Server).Assembly.GetManifestResourceStream("Poe1.html")!);
+        return reader.ReadToEnd();
+    }
+
+    readonly HttpListener listener = new();
+    readonly string file;
+    readonly string origin;
+    readonly string session = Guid.NewGuid().ToString("N");
+    volatile Snapshot snapshot = new(null, "Waiting", false);
+    volatile Poe1Settings settings = new();
+    public Poe1Settings Settings => settings;
+    public string Url => origin + "/";
+
+    public Poe1Server(string directory, int port = 7777)
+    {
+        file = Path.Combine(directory, "poe1.json");
+        origin = $"http://localhost:{port}";
+        listener.Prefixes.Add(Url);
+        if (!File.Exists(file)) return;
+        try
+        {
+            var loaded = JsonSerializer.Deserialize<Poe1Settings>(File.ReadAllText(file), Json);
+            if (loaded?.Valid() == true) settings = loaded;
+            else Console.Error.WriteLine($"Invalid settings: {file}");
+        }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine(e.Message);
+        }
+    }
+
+    public void Publish(Poe1Live.Frame? frame, string status, bool mapOpen)
+        => snapshot = new(frame, status, mapOpen);
+
+    public void Start()
+    {
+        listener.Start();
+        new Thread(Loop) { IsBackground = true, Name = "PoE1.Dashboard" }.Start();
+    }
+
+    void Loop()
+    {
+        while (listener.IsListening)
+        {
+            HttpListenerContext ctx;
+            try { ctx = listener.GetContext(); }
+            catch (Exception e) when (e is HttpListenerException or ObjectDisposedException) { break; }
+            try { Handle(ctx); }
+            catch (JsonException) { ApiServer.TryWrite(ctx, 400, "{}"); }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine(e.Message);
+                ApiServer.TryWrite(ctx, 500, "{}");
+            }
+        }
+    }
+
+    void Handle(HttpListenerContext ctx)
+    {
+        var req = ctx.Request;
+        string? path = req.Url?.AbsolutePath;
+        void Send(object data) => ApiServer.Write(ctx, 200, JsonSerializer.Serialize(data, Json));
+        if (req.RemoteEndPoint == null || !IPAddress.IsLoopback(req.RemoteEndPoint.Address) ||
+            !string.Equals("http://" + req.UserHostName, origin, StringComparison.OrdinalIgnoreCase))
+        {
+            ApiServer.Write(ctx, 403, "{}");
+            return;
+        }
+        ctx.Response.Headers["X-Frame-Options"] = "DENY";
+        ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        if (req.HttpMethod == "POST" && path == "/api/settings")
+        {
+            if (req.Headers["Origin"] != origin || req.ContentType?.Split(';')[0] != "application/json" ||
+                req.ContentLength64 is < 1 or > 16384)
+            {
+                ApiServer.Write(ctx, 403, "{}");
+                return;
+            }
+            var next = JsonSerializer.Deserialize<Poe1Settings>(req.InputStream, Json);
+            if (next?.Valid() != true) { ApiServer.Write(ctx, 400, "{}"); return; }
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file + ".tmp", JsonSerializer.Serialize(next, Json));
+            File.Move(file + ".tmp", file, true);
+            settings = next;
+            Send(next);
+            return;
+        }
+        if (req.HttpMethod != "GET") { ApiServer.Write(ctx, 405, "{}"); return; }
+        var view = snapshot;
+        var frame = view.Frame;
+        var prefs = settings;
+        switch (path)
+        {
+            case "/": ApiServer.WriteHtml(ctx, Page); break;
+            case "/api/settings": Send(prefs); break;
+            case "/api/defaults": Send(new Poe1Settings()); break;
+            case "/state":
+                Send(new
+                {
+                    session, view.Status, view.MapOpen, frame?.Code, frame?.Name, frame?.Generation,
+                    x = frame?.Grid.X, y = frame?.Grid.Y, width = frame?.Map?.Width, height = frame?.Map?.Height,
+                    tree = frame?.TreeOffset, gridVector = frame?.GridOffset,
+                    objects = frame?.Objects.Select(d => new
+                    {
+                        d.Path, category = Poe1Settings.Category(d.Path), visible = prefs.Show(d.Path),
+                        x = d.Grid?.X, y = d.Grid?.Y,
+                        distance = d.Grid is { } p ? XY.Distance(p, frame.Grid) : (float?)null
+                    })
+                });
+                break;
+            case "/api/terrain" when frame?.Map is { } map && req.QueryString["id"] == $"{session}-{frame.Generation}":
+                var packed = new byte[(map.Walkable.Length + 7) / 8];
+                for (int i = 0; i < map.Walkable.Length; i++)
+                    packed[i >> 3] |= (byte)(map.Walkable[i] << (i & 7));
+                ctx.Response.ContentType = "application/octet-stream";
+                ctx.Response.Headers["Cache-Control"] = "no-store";
+                ctx.Response.ContentLength64 = packed.Length;
+                ctx.Response.OutputStream.Write(packed);
+                ctx.Response.Close();
+                break;
+            default: ApiServer.Write(ctx, 404, "{}"); break;
+        }
+    }
+
+    public void Dispose() => listener.Close();
+}

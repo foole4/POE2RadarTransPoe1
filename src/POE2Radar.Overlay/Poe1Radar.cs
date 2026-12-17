@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using POE2Radar.Core;
+using POE2Radar.Overlay.Native;
+using POE2Radar.Overlay.Web;
 using POE2Radar.Core.Game;
 using MapProjection = POE2Radar.Core.Pathfinding.MapProjection;
 using Vortice.Direct2D1;
@@ -57,6 +59,15 @@ internal static class Poe1Radar
             Report($"PID {client.Id} started {client.StartTime:O} module 0x{game.MainModuleBase:X} size 0x{game.MainModuleSize:X}");
             if (game.MainModuleSize < Poe1Live.Slot + 8) throw new InvalidOperationException("Unsupported Steam build.");
             var live = new Poe1Live(new MemoryReader(game).TryReadBytes, game.MainModuleBase);
+            using var site = new Poe1Server(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PoE1Radar"));
+            site.Start();
+            Report($"Dashboard: {site.Url} | Tab: map | F8: resync");
+            if (!args.Contains("--no-browser"))
+            {
+                try { Process.Start(new ProcessStartInfo(site.Url) { UseShellExecute = true }); }
+                catch (Exception e) { Report(e.Message); }
+            }
             using var window = OverlayWindow.Create();
             using var panel = new Panel(window, args.Contains("--top-down"));
             using var stop = new CancellationTokenSource();
@@ -66,20 +77,29 @@ internal static class Poe1Radar
             {
                 long nextReport = 0;
                 bool visible = false;
+                var toggle = new Poe1MapToggle();
+                long nextFrame = 0;
+                static bool Down(int key) => OverlayNative.GetAsyncKeyState(key) < 0;
                 while (!stop.IsCancellationRequested && !client.HasExited && window.PumpMessages())
                 {
-                    client.Refresh();
+                    long now = Environment.TickCount64;
+                    if (now >= nextFrame) client.Refresh();
                     var hwnd = client.MainWindowHandle;
-                    if (hwnd == 0 || hwnd != GetForegroundWindow() || !window.TrackGameWindow(hwnd))
+                    bool active = hwnd != 0 && hwnd == GetForegroundWindow();
+                    if (toggle.Update(active, Down(9), Down(0x77), Down(0x12) || Down(0x11) || Down(0x10)))
+                        nextFrame = 0;
+                    if (now < nextFrame && visible == active) { Thread.Sleep(10); continue; }
+                    nextFrame = now + (active ? 55 : 400);
+                    var frame = live.Sample(now);
+                    site.Publish(frame, live.Status, toggle.Open);
+                    if (!active || !window.TrackGameWindow(hwnd))
                     {
-                        if (visible) panel.Draw(null, null);
+                        if (visible) panel.Draw(null, null, site.Settings, false);
                         visible = false;
-                        Thread.Sleep(150);
+                        Thread.Sleep(60);
                         continue;
                     }
                     visible = true;
-                    long now = Environment.TickCount64;
-                    var frame = live.Sample(now);
                     if (now >= nextReport)
                     {
                         nextReport = now + 2000;
@@ -88,8 +108,7 @@ internal static class Poe1Radar
                             $"located={frame.Objects.Count(o => o.Grid != null)} gridVector=+0x{frame.GridOffset:X} " +
                             $"terrain={frame.Map?.Width ?? 0}x{frame.Map?.Height ?? 0} {live.Diagnostics}");
                     }
-                    panel.Draw(frame, live.Status);
-                    Thread.Sleep(80);
+                    panel.Draw(frame, live.Status, site.Settings, toggle.Open);
                 }
             }
             finally { Console.CancelKeyPress -= cancel; }
@@ -109,22 +128,24 @@ internal static class Poe1Radar
         readonly IDWriteTextFormat font = window.DWriteFactory.CreateTextFormat("Consolas", null,
             FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 13f, "en-us");
         static readonly Color4 White = new(.9f, .95f, 1f, 1f), Mint = new(.25f, 1f, .81f, 1f),
-            Gold = new(1f, .75f, .3f, 1f), Red = new(1f, .38f, .34f, 1f);
+            Gold = new(1f, .75f, .3f, 1f);
 
-        public void Draw(Poe1Live.Frame? f, string? status)
+        public void Draw(Poe1Live.Frame? f, string? status, Poe1Settings settings, bool mapOpen)
         {
             var rt = window.RenderTarget;
             rt.BeginDraw();
             try
             {
                 rt.Clear(OverlayWindow.ChromaKey);
-                if (status != null)
+                if (status != null && mapOpen && settings.Tab && f != null)
+                    DrawMap(f, settings, full: true);
+                else if (status != null && settings.Panel)
                 {
                     brush.Color = new Color4(.025f, .045f, .08f, .89f);
                     rt.FillRectangle(new Vortice.RawRectF(20, 48, 364, f == null ? 102 : 526), brush);
-                    Label("POE 1   /   STEAM                 PREVIEW", 55, Mint);
+                    Label(f?.Name ?? "PoE 1   /   Steam", 55, Mint);
                     if (f == null) Label(status, 77, Gold);
-                    else DrawMap(f);
+                    else DrawMap(f, settings, full: false);
                 }
             }
             finally { rt.EndDraw(); }
@@ -137,27 +158,39 @@ internal static class Poe1Radar
             window.RenderTarget.DrawText(text, font, new Rect(32, y, 320, 19), brush, DrawTextOptions.Clip);
         }
 
-        void DrawMap(Poe1Live.Frame f)
+        static Color4 Color(Poe1Style style)
+        {
+            int rgb = Convert.ToInt32(style.Color[1..], 16);
+            return new((rgb >> 16) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f, 1f);
+        }
+
+        void DrawMap(Poe1Live.Frame f, Poe1Settings settings, bool full)
         {
             var rt = window.RenderTarget;
-            Label($"{f.Code}   X {f.Grid.X:F1}   Y {f.Grid.Y:F1}", 76, White);
-            const float scale = 2;
-            XY center = new(192, 260);
-            var transform = MapProjection.PanelTransform(f.Grid, center, scale, topDown);
-            brush.Color = new Color4(.015f, .025f, .04f, .95f);
-            rt.FillRectangle(new Vortice.RawRectF(32, 100, 352, 420), brush);
-            if (f.Map is { } map)
+            var center = full ? new XY(window.Width * .5f + settings.OffsetX, window.Height * .5f + settings.OffsetY)
+                              : new XY(192, 260);
+            float scale = full ? window.Height / 677f * settings.Scale : settings.PanelScale;
+            var transform = MapProjection.PanelTransform(f.Grid, center, scale, !full && topDown);
+            var bounds = full ? new Vortice.RawRectF(0, 0, window.Width, window.Height)
+                              : new Vortice.RawRectF(32, 100, 352, 420);
+            if (!full)
+            {
+                Label($"X {f.Grid.X:F1}   Y {f.Grid.Y:F1}", 76, White);
+                brush.Color = new Color4(.015f, .025f, .04f, .95f);
+                rt.FillRectangle(bounds, brush);
+            }
+            if (settings.Terrain && f.Map is { } map)
             {
                 terrain.EnsureBuiltRaw(map.Walkable, map.Width, map.Height, f.Generation, false,
                     new(118, 94, 59, 190, 245, 207, 141, 245));
                 if (terrain.Bitmap is { } bmp)
                 {
                     var previous = rt.Transform;
-                    rt.PushAxisAlignedClip(new Vortice.RawRectF(32, 100, 352, 420), AntialiasMode.Aliased);
+                    rt.PushAxisAlignedClip(bounds, AntialiasMode.Aliased);
                     try
                     {
                         rt.Transform = transform;
-                        rt.DrawBitmap(bmp, 1f, BitmapInterpolationMode.Linear, new Rect(0, 0, map.Width, map.Height));
+                        rt.DrawBitmap(bmp, full ? settings.Opacity : 1f, BitmapInterpolationMode.Linear, new Rect(0, 0, map.Width, map.Height));
                     }
                     finally
                     {
@@ -166,21 +199,33 @@ internal static class Poe1Radar
                     }
                 }
             }
-            foreach (var dot in f.Objects)
+            var shown = f.Objects.Where(o => settings.Show(o.Path)).ToList();
+            foreach (var dot in shown)
             {
                 if (dot.Grid is not { } point) continue;
                 var pixel = XY.Transform(point, transform);
-                if (pixel.X is < 35 or > 349 || pixel.Y is < 103 or > 417) continue;
-                brush.Color = dot.Path.StartsWith("Metadata/Monsters/", StringComparison.Ordinal) ? Red : Gold;
-                rt.FillEllipse(new Ellipse(pixel, 2.5f, 2.5f), brush);
+                var style = settings.Styles[Poe1Settings.Category(dot.Path)];
+                int r = style.Size;
+                if (pixel.X < bounds.Left + r || pixel.X > bounds.Right - r ||
+                    pixel.Y < bounds.Top + r || pixel.Y > bounds.Bottom - r) continue;
+                brush.Color = Color(style);
+                rt.FillEllipse(new Ellipse(pixel, r, r), brush);
+                if (full && settings.Labels)
+                    rt.DrawText(Path.GetFileName(dot.Path), font, new Rect(pixel.X + r + 2, pixel.Y - 8, 180, 17),
+                        brush, DrawTextOptions.Clip);
             }
-            brush.Color = Mint;
-            rt.FillEllipse(new Ellipse(center, 4, 4), brush);
+            var player = settings.Styles["player"];
+            if (player.Visible)
+            {
+                brush.Color = Color(player);
+                rt.FillEllipse(new Ellipse(center, player.Size, player.Size), brush);
+            }
+            if (full) return;
             string geometry = f.Map == null ? "searching" : $"{f.Map.Width}x{f.Map.Height}";
-            string count = f.TreeOffset == 0 ? "searching" : $"{f.Objects.Count(o => o.Grid != null)}/{f.Objects.Count}";
+            string count = f.TreeOffset == 0 ? "searching" : $"{shown.Count(o => o.Grid != null)}/{shown.Count}";
             Label($"Grid {geometry}  |  Plotted/total {count}", 428, Mint);
             int y = 450;
-            foreach (var dot in f.Objects.OrderBy(o => o.Grid is { } p ? XY.DistanceSquared(p, f.Grid) : float.MaxValue).Take(4))
+            foreach (var dot in shown.OrderBy(o => o.Grid is { } p ? XY.DistanceSquared(p, f.Grid) : float.MaxValue).Take(4))
             {
                 var dist = dot.Grid is { } p ? $"{XY.Distance(p, f.Grid),4:F0}" : "   ?";
                 Label($"{dist}  {dot.Path.Split('/').Last()}", y, White);
