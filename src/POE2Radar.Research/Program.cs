@@ -12,6 +12,8 @@ using POE2Radar.Research;
 //
 // As PoE2 offsets get discovered, build this out into a per-patch sweep (see CLAUDE.md).
 
+if (HasFlag(args, "--poe1-check")) return Poe1Check.Run();
+
 Console.WriteLine("POE2Radar.Research");
 Console.WriteLine("==================");
 
