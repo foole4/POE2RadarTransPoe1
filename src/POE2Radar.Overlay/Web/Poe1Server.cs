@@ -89,7 +89,7 @@ public sealed class Poe1Server : IDisposable
         if (req.HttpMethod == "POST" && path == "/api/settings")
         {
             if (req.Headers["Origin"] != origin || req.ContentType?.Split(';')[0] != "application/json" ||
-                req.ContentLength64 is < 1 or > 16384)
+                req.ContentLength64 is < 1 or > 1048576)
             {
                 ApiServer.Write(ctx, 403, "{}");
                 return;
@@ -116,6 +116,7 @@ public sealed class Poe1Server : IDisposable
                 Send(new
                 {
                     session, view.Status, view.MapOpen, frame?.Code, frame?.Name, frame?.Generation, frame?.Route,
+                    frame?.Routes, frame?.TileStatus, tileCount = frame?.Tiles.Count,
                     x = frame?.Grid.X, y = frame?.Grid.Y, width = frame?.Map?.Width, height = frame?.Map?.Height,
                     tree = frame?.TreeOffset, gridVector = frame?.GridOffset,
                     objects = frame?.Objects.Select(d => new
@@ -125,6 +126,9 @@ public sealed class Poe1Server : IDisposable
                         distance = d.Grid is { } p ? XY.Distance(p, frame.Grid) : (float?)null
                     })
                 });
+                break;
+            case "/api/tiles" when frame != null && req.QueryString["id"] == $"{session}-{frame.Generation}":
+                Send(frame.Tiles.Select(d => new { d.Path, x = d.Grid?.X, y = d.Grid?.Y }));
                 break;
             case "/api/terrain" when frame?.Map is { } map && req.QueryString["id"] == $"{session}-{frame.Generation}":
                 var packed = new byte[(map.Walkable.Length + 7) / 8];

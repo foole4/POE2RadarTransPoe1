@@ -49,6 +49,12 @@ tbody tr:hover{background:#28231d}td:first-child{max-width:440px;overflow:hidden
 footer{padding:0 0 30px}kbd{font:12px Consolas,monospace;color:var(--text);background:#302a24;border:1px solid #564b3d;padding:2px 6px;border-radius:4px}
 @media(max-width:920px){.layout{grid-template-columns:1fr}.stats{gap:12px}.stats div{padding-left:10px}.stats b{font-size:14px}.view{min-height:320px}.toolbar .row{flex-wrap:wrap}header small{display:none}}
 @media(max-width:480px){.style{grid-template-columns:1fr 32px 56px 20px;gap:6px}.tabs button{padding-inline:8px}.stats{flex-wrap:wrap}strong{font-size:18px}header{gap:7px}.content{padding:12px}.calibrate{grid-template-columns:1fr 22% 68px}}
+.modes{padding:10px 0;justify-content:flex-start;flex-wrap:wrap;gap:12px 22px}
+#pattern,#goalName{font:inherit;padding:9px;min-width:0;background:#121110;border:1px solid #494036;border-radius:5px}
+#pattern{flex:1 1 260px}#targets{background:#121110;border-radius:6px;font-size:14px}
+.rule{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding:10px 0}
+.rule code{flex:1 1 260px;overflow-wrap:anywhere}
+summary{cursor:pointer;color:var(--gold);padding:10px 0}
 </style>
 </head>
 <body>
@@ -63,7 +69,7 @@ footer{padding:0 0 30px}kbd{font:12px Consolas,monospace;color:var(--text);backg
 <section class="map">
 <div class="toolbar"><h2>Карта</h2><div class="row"><button id="near" class="active">Вокруг игрока</button><button id="all">Вся зона</button></div></div>
 <div class="view"><canvas id="map" aria-label="Карта проходимости и метки объектов"></canvas><div id="empty"></div></div>
-<div class="toolbar"><label><input type="checkbox" data-key="exitRoute">Путь к ближайшему выходу</label><span id="routeStatus" style="color:var(--gold)"></span></div>
+<div class="toolbar"><span class="hint">Цели и маршруты — под картой</span><span id="routeStatus" style="color:var(--gold)"></span></div>
 <div class="key" id="legend"></div>
 </section>
 <section>
@@ -84,6 +90,37 @@ footer{padding:0 0 30px}kbd{font:12px Consolas,monospace;color:var(--text);backg
 <div class="row save"><span role="status" id="saved">Загрузка…</span><button class="right" id="reset">По умолчанию</button></div>
 </section>
 </div>
+<section class="list">
+<div class="toolbar"><h2>Маршруты зоны</h2><small id="tileStatus"></small></div>
+<div class="content">
+<div class="toolbar modes">
+<label><input type="checkbox" data-key="exitRoute">Выходы</label>
+<label><input type="checkbox" data-key="allExits">Все выходы вместо ближайшего</label>
+<label><input type="checkbox" data-key="bosses">Боссы и арены</label>
+</div>
+<div id="targets" class="key"></div>
+<p class="hint">«?» означает ориентир по названию фрагмента карты. Объекты появляются при загрузке. Для маршрута при входе выберите фрагмент, который повторяется у нужной цели.</p>
+<form id="ruleForm">
+<div class="toolbar modes">
+<select id="source" aria-label="Источник"><option value="tile">Фрагмент карты</option><option value="object">Объект</option></select>
+<input id="pattern" list="catalog" placeholder="Путь или часть пути" maxlength="256" minlength="2" required autocomplete="off">
+<datalist id="catalog"></datalist>
+<input id="goalName" placeholder="Название цели" maxlength="48" required>
+<button class="active" type="submit">Добавить маршрут</button>
+</div>
+<div class="toolbar modes">
+<label><input type="checkbox" id="exact" checked>Точный путь</label>
+<label><input type="checkbox" id="global">Для всех зон</label>
+<small id="matchCount"></small>
+</div>
+</form>
+<details><summary id="catalogSummary">Каталог зоны</summary>
+<div class="tablebox"><table><thead><tr><th>Цель</th><th>До ближайшего, кл.</th><th>Мест</th><th>Путь</th></tr></thead><tbody id="catalogRows"></tbody></table></div>
+</details>
+<div class="toolbar modes"><b>Сохранённые цели</b><label><input type="checkbox" id="otherZones">Показать другие зоны</label></div>
+<div id="rules"></div>
+</div>
+</section>
 <section class="list">
 <div class="toolbar"><div class="row"><h2>Объекты</h2><small id="total"></small></div>
 <div class="row"><label><input type="checkbox" id="hiddenRows">Включая скрытые</label><select id="kind" aria-label="Категория"><option value="">Все категории</option></select><input id="query" type="search" placeholder="Имя или путь" aria-label="Поиск объектов"></div></div>
@@ -185,6 +222,84 @@ function list(){
   }
   $('rows').replaceChildren(fragment);
 }
+let tiles=[],tileKey='',lastCatalog='',lastRules='',editingZone='';
+function catalog(){
+  const tile=$('source').value==='tile', counts=new Map(), nearest=new Map();
+  for(const o of (tile?tiles:frame?.objects||[])){
+    if(o.x==null)continue;
+    counts.set(o.path,(counts.get(o.path)||0)+1);
+    const distance=Math.round(Math.hypot(o.x-frame.x,o.y-frame.y));
+    nearest.set(o.path,Math.min(nearest.get(o.path)??Infinity,distance));
+  }
+  const term=$('pattern').value.toLowerCase().trim();
+  const paths=[...counts.keys()].filter(k=>k.toLowerCase().includes(term)).sort((a,b)=>nearest.get(a)-nearest.get(b));
+  const matched=paths.filter(k=>!$('exact').checked||k.toLowerCase()===term);
+  const count=matched.reduce((n,k)=>n+counts.get(k),0);
+  $('matchCount').textContent=term?'Совпадений в зоне: '+count:'Выберите путь в каталоге ниже';
+  $('catalogSummary').textContent=(tile?'Фрагменты карты':'Объекты')+' · '+paths.length+' путей';
+  const key=JSON.stringify([frame?.code,tile,paths.map(k=>[k,counts.get(k),nearest.get(k)])]);
+  if(key===lastCatalog)return;
+  lastCatalog=key;
+  $('catalog').replaceChildren();$('catalogRows').replaceChildren();
+  for(const path of paths){
+    $('catalog').append(new Option('',path));
+    const row=$('catalogRows').insertRow(),btn=document.createElement('button');
+    btn.textContent='Выбрать';
+    btn.onclick=()=>{
+      $('pattern').value=path;$('exact').checked=true;editingZone=frame.code;
+      $('goalName').value=path.split('/').pop().split('.')[0].slice(0,48);
+      $('goalName').focus();$('goalName').select();catalog();paint();
+    };
+    row.insertCell().append(btn);row.insertCell().textContent=nearest.get(path);row.insertCell().textContent=counts.get(path);row.insertCell().textContent=path;
+  }
+}
+function rules(){
+  if(!settings)return;
+  const key=JSON.stringify([frame?.code,settings.goals,$('otherZones').checked]);
+  if(key===lastRules)return;
+  lastRules=key;$('rules').replaceChildren();
+  settings.goals.forEach((r,i)=>{
+    if(!$('otherZones').checked&&r.zone!=='*'&&r.zone!==frame?.code)return;
+    const line=document.createElement('div'),title=document.createElement('b'),path=document.createElement('code'),del=document.createElement('button');
+    line.className='rule';
+    title.textContent=r.label+' · '+(r.zone==='*'?'Все зоны':r.zone);
+    path.textContent=(r.tile?'Фрагмент':'Объект')+(r.exact?' = ':' содержит ')+r.pattern;
+    del.textContent='Удалить';del.onclick=()=>{settings.goals.splice(i,1);rules();changed()};
+    line.append(title,path,del);$('rules').append(line);
+  });
+  if(!$('rules').childElementCount)$('rules').textContent='Пока нет своих целей';
+}
+$('pattern').oninput=()=>{editingZone=frame?.code;catalog();paint()};
+$('exact').onchange=()=>{catalog();paint()};$('otherZones').onchange=rules;
+$('source').onchange=()=>{$('pattern').value='';editingZone='';catalog()};
+$('ruleForm').onsubmit=e=>{
+  e.preventDefault();
+  const zone=$('global').checked?'*':frame?.code;
+  const pattern=$('pattern').value.trim(),label=$('goalName').value.trim(),tile=$('source').value==='tile',exact=$('exact').checked;
+  if(!zone||!settings||pattern.length<2||!label){status('Укажите зону, путь и имя',true);return}
+  if(zone!=='*'&&editingZone&&editingZone!==zone){status('Зона изменилась. Выберите путь заново.',true);return}
+  const index=settings.goals.findIndex(g=>g.tile===tile&&g.zone===zone&&g.pattern===pattern&&g.exact===exact);
+  if(index<0&&settings.goals.length>=500){status('Достигнут лимит 500 целей',true);return}
+  settings.goals[index<0?settings.goals.length:index]={zone,tile,pattern,label,exact};
+  $('pattern').value='';$('goalName').value='';editingZone='';rules();catalog();changed();
+};
+const routeColor=kind=>kind==='boss'?'#ff6073':kind==='custom'?'#56fad5':'#ffbf4c';
+function goals(){
+  const messages={unreachable:'нет пути',planning:'поиск пути',arrived:'на месте',offGrid:'вне сетки'};
+  $('targets').replaceChildren();
+  for(const goal of frame.routes||[]){
+    const el=document.createElement('span');el.style.color=routeColor(goal.kind);
+    el.textContent=goal.label+' · '+(messages[goal.status]||Math.round(goal.distance)+' кл.');
+    el.title=(goal.source==='tile'?'Фрагмент':'Объект')+' · '+goal.x+', '+goal.y;
+    $('targets').append(el);
+  }
+  if(frame.routes?.length===32)$('targets').append('Показаны первые 32 цели. Уточните правила.');
+  if(!$('targets').childElementCount)$('targets').textContent='Нет дополнительных целей в зоне';
+  $('tileStatus').textContent=frame.tileCount?'Мест на карте: '+frame.tileCount:'Фрагменты пока не прочитаны';
+  $('tileStatus').title=frame.tileStatus||'';
+  catalog();rules();
+}
+
 function paint(){
   const canvas=$('map'),ctx=canvas.getContext('2d'),w=canvas.clientWidth,h=canvas.clientHeight,dpr=devicePixelRatio;
   canvas.width=w*dpr;canvas.height=h*dpr;ctx.scale(dpr,dpr);
@@ -198,19 +313,24 @@ function paint(){
     ctx.save();ctx.transform(a*scale,-b*scale,-a*scale,-b*scale,...project(0,0));
     ctx.drawImage(terrain,0,0);ctx.restore();
   }
-  const route=settings.exitRoute ? frame.route : null;
+  const route=settings.exitRoute && !settings.allExits ? frame.route : null;
   const messages={noMap:'Ожидание сетки',offGrid:'Игрок вне сетки',planning:'Поиск пути…',
     searching:'Выходы пока не найдены',unreachable:'Нет доступного пути',arrived:'Вы у выхода'};
-  $('routeStatus').textContent=route ? (messages[route.status] || Math.round(route.distance)+' клеток · найдено выходов '+route.exits) : '';
-  if(route?.points.length){
+  $('routeStatus').textContent=route ? (messages[route.status] || Math.round(route.distance)+' клеток · найдено выходов '+route.exits) : 'Маршрутов: '+(frame.routes||[]).filter(r=>r.points.length).length;
+  for(const route of [frame.route,...(frame.routes||[])]){
+    if(!route?.points.length)continue;
     ctx.beginPath();
     ctx.moveTo(...project(frame.x,frame.y));
     for(const cell of route.points.slice(1))ctx.lineTo(...project(cell.x+.5,cell.y+.5));
     ctx.lineJoin='round';ctx.lineCap='round';
     ctx.lineWidth=5;ctx.strokeStyle='#100e0acc';ctx.stroke();
-    ctx.lineWidth=2.5;ctx.strokeStyle='#ffbf4c';ctx.stroke();
+    ctx.lineWidth=2.5;ctx.strokeStyle=routeColor(route.kind);ctx.stroke();
     const end=route.points.at(-1);
-    ctx.beginPath();ctx.arc(...project(end.x+.5,end.y+.5),10,0,Math.PI*2);ctx.stroke();
+    const [px,py]=project(end.x+.5,end.y+.5);
+    ctx.beginPath();ctx.arc(px,py,10,0,Math.PI*2);ctx.stroke();
+    ctx.font='bold 13px Segoe UI, sans-serif';ctx.fillStyle=routeColor(route.kind);
+    ctx.strokeStyle='#100e0a';ctx.lineWidth=3;
+    ctx.strokeText(route.label||'Выход',px+12,py-5);ctx.fillText(route.label||'Выход',px+12,py-5);
   }
   function marker(key,u,v){
     const s=settings.styles[key];if(!s.visible)return;
@@ -220,12 +340,29 @@ function paint(){
     if(key==='player'){ctx.beginPath();ctx.arc(px,py,r+5,0,Math.PI*2);ctx.strokeStyle=s.color;ctx.stroke()}
   }
   for(const o of frame.objects) if(o.x!=null&&shown(o))marker(o.category,o.x,o.y);
+  const term=$('pattern').value.trim().toLowerCase();
+  if(term){
+    ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.setLineDash([4,3]);
+    for(const o of ($('source').value==='tile'?tiles:frame.objects)){
+      const path=o.path.toLowerCase();
+      if(o.x==null||!($('exact').checked?path===term:path.includes(term)))continue;
+      ctx.beginPath();ctx.arc(...project(o.x,o.y),14,0,Math.PI*2);ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
   marker('player',frame.x,frame.y);
 }
 async function poll(){
   try{
     frame=await get('/state');
     const id=frame.session+'-'+frame.generation;
+    const newKey=id+'-'+frame.tileCount;
+    if(tileKey!==newKey){
+      tiles=[];
+      if(frame.tileCount)tiles=await get('/api/tiles?id='+encodeURIComponent(id));
+      tileKey=newKey;
+    }
+    goals();
     if(id!==terrainId||!frame.width){terrain=null;terrainId=''}
     $('connection').classList.remove('off');$('connection').textContent=frame.code?'В игре':'Ожидание';
     $('area').textContent=frame.name||'Ожидание персонажа';
@@ -265,7 +402,7 @@ document.querySelectorAll('[data-pane]').forEach(btn=>btn.onclick=()=>{
   document.querySelectorAll('[data-pane]').forEach(b=>{b.classList.toggle('active',b===btn);$(b.dataset.pane).hidden=b!==btn});
 });
 $('reset').onclick=async()=>{
-  try{settings=await get('/api/defaults');controls();changed()}catch{status('Нет связи',true)}
+  try{const savedGoals=settings.goals;settings=await get('/api/defaults');settings.goals=savedGoals;controls();changed()}catch{status('Нет связи',true)}
 };
 window.onresize=paint;
 get('/api/settings').then(data=>{settings=data;controls();status('Автосохранение');poll()})

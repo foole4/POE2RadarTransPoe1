@@ -9,6 +9,9 @@ public sealed record Poe1Settings
     public bool Terrain { get; init; } = true;
     public bool HideDoodads { get; init; } = true;
     public bool ExitRoute { get; init; } = true;
+    public bool AllExits { get; init; } = true;
+    public bool Bosses { get; init; } = true;
+    public POE2Radar.Core.Pathfinding.GoalRule[] Goals { get; init; } = [];
     public bool Labels { get; init; }
     public float Scale { get; init; } = 1;
     public int OffsetX { get; init; }
@@ -27,6 +30,10 @@ public sealed record Poe1Settings
 
     public bool Valid() => Scale is >= .1f and <= 5 && PanelScale is >= .5f and <= 6 &&
         OffsetX is >= -1500 and <= 1500 && OffsetY is >= -1500 and <= 1500 &&
+        Goals is { Length: <= 500 } && Goals.All(r => r is { Zone.Length: >= 1 and <= 64,
+            Pattern.Length: >= 2 and <= 256, Label.Length: >= 1 and <= 48 } &&
+            !string.IsNullOrWhiteSpace(r.Pattern) && !string.IsNullOrWhiteSpace(r.Label) &&
+            !r.Label.Any(char.IsControl)) &&
         Opacity is >= 0 and <= 1 && Styles is { Count: 6 } &&
         new Poe1Settings().Styles.Keys.All(k => Styles.TryGetValue(k, out var style) &&
             style is { Size: >= 1 and <= 14, Color.Length: 7 } && style.Color[0] == '#' &&

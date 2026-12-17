@@ -5,7 +5,7 @@ using XY = System.Numerics.Vector2;
 namespace POE2Radar.Core.Game;
 
 /// <summary>Experimental Steam layout. Object and terrain containers are discovered per zone.</summary>
-public sealed class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
+public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
 {
     public delegate int ReadMemory(nint address, Span<byte> buffer);
     public const int Slot = 0x46421C0, Current = 0x10, Area = 0x218, Info = 0xC0, Character = 0x980;
@@ -13,6 +13,9 @@ public sealed class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
     public sealed record Frame(string Code, XY Grid, IReadOnlyList<Dot> Objects,
         Poe2Live.TerrainData? Map, int TreeOffset, int GridOffset, uint Generation, string Name)
     {
+        public IReadOnlyList<Dot> Tiles { get; init; } = [];
+        public IReadOnlyList<Pathfinding.GoalRoute> Routes { get; init; } = [];
+        public string TileStatus { get; init; } = "";
         public Pathfinding.ExitRoute? Route { get; init; }
     }
 
@@ -131,6 +134,9 @@ public sealed class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
                     "1_4_town" => "Highgate",
                     _ => code
                 };
+            tiles = [];
+            tileStatus = "";
+            tileRetry = 0;
             map = null;
             objects = [];
             treeOffset = gridOffset = 0;
@@ -153,6 +159,11 @@ public sealed class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
             if (map == null) map = FindTerrain(block.AsSpan(0, n), grid);
             if (treeOffset == 0) treeOffset = FindTree(block.AsSpan(0, n), player);
             Diagnostics = $"areaBytes={n} renderIndex={RenderIndex(player)} " + string.Join(" ", hints);
+        }
+        if (map != null && tiles.Count == 0 && now >= tileRetry)
+        {
+            tileRetry = now + 5000;
+            tiles = ReadTiles(area, map.Width / 23, map.Height / 23);
         }
         if (treeOffset != 0 && now >= nextObjects)
         {
@@ -179,7 +190,8 @@ public sealed class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
             return null;
         }
         Status = "Tracking";
-        return new(code, grid, objects, map, treeOffset, gridOffset, generation, areaName);
+        return new(code, grid, objects, map, treeOffset, gridOffset, generation, areaName)
+            { Tiles = tiles, TileStatus = tileStatus };
     }
 
     // A valid MSVC map must include this exact character, even if Entity.Id moved.
@@ -246,6 +258,7 @@ public sealed class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
                     open++;
                 }
                 if (open == cells.Length || cells[(int)player.Y * width + (int)player.X] == 0) continue;
+                dimensionsOffset = i;
                 gridOffset = j;
                 return new(cells, width, height);
             }

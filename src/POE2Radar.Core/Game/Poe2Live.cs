@@ -877,7 +877,7 @@ public sealed partial class Poe2Live
     /// Plain BFS over a cell set — O(tiles) for the small kept-path counts, so a tile type that recurs
     /// across the map yields one cluster per location instead of a single meaningless average.
     /// </summary>
-    private static List<List<(int tx, int ty)>> ClusterTiles(List<(int tx, int ty)> cells, int gap)
+    internal static List<List<(int tx, int ty)>> ClusterTiles(List<(int tx, int ty)> cells, int gap)
     {
         var set = new HashSet<(int, int)>(cells);
         var visited = new HashSet<(int, int)>();

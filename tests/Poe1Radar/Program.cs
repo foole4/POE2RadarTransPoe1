@@ -71,7 +71,18 @@ Put(area + 0xB88, 0x60000 + 12 * 46);
 Put(area + 0xB90, 0x60000 + 12 * 46);
 mem[0x60000 + 12 * 12 + 5] = 0x01;
 mem[0x60000 + 12 * 19 + 7] = 0xF0;
+Put(area + 0xB10, 0x70000);
+Put(area + 0xB18, 0x70000 + 2*56);
+for (int i=0; i<2; i++)
+{
+    var path = $"Metadata/Terrain/BossArena.tdtx:0-y:{i}";
+    Put(0x70008 + 56*i, 0x71000 + 256*i);
+    Put(0x71008 + 256*i, 0x72000 + 256*i);
+    Put(0x71018 + 256*i, path.Length);
+    Encoding.Unicode.GetBytes(path).CopyTo(mem, 0x72000 + 256*i);
+}
 var f = live.Sample(1)!;
+Check(f.Tiles.Count == 1 && f.Tiles[0].Path == "Metadata/Terrain/BossArena.tdt", "tile table and cluster normalization");
 Check(f.Code == "1_2_town" && XY.Distance(f.Grid, new(10.5f,12.5f)) < .01f, "player and area");
 Check(f.Objects.Count == 1 && f.Objects[0].Grid is { } p && XY.Distance(p, new(15.5f,19.5f)) < .01f, "tree and marker");
 Check(f.Map is { Width: 23, Height: 46 } grid && grid.Walkable[12*23+10] == 1 &&
@@ -141,6 +152,33 @@ Check(router.Update(corner with { Map = new Poe2Live.TerrainData([1,1,1,0],2,2) 
     "stop beside blocked door");
 Check(router.Update(corner with { Map = null }).Status == "noMap", "no stale path without terrain");
 
+var nav = new POE2Radar.Core.Pathfinding.Poe1Goals();
+var world = f with
+{
+    Grid = new XY(20,20),
+    Map = new Poe2Live.TerrainData(Enumerable.Repeat((byte)1,10000).ToArray(),100,100),
+    Objects = [],
+    Tiles = [new("Metadata/Terrain/AreaTransitions/Door.tdt", new XY(80,20)),
+        new("Metadata/Terrain/AreaTransitions/Door.tdt", new XY(10,60)),
+        new("Metadata/Terrain/BossArena.tdt", new XY(70,70)),
+        new("Metadata/Terrain/Bridge.tdt", new XY(40,50))]
+};
+var automatic = nav.Update(world, true, true, []);
+Check(automatic.Count == 3 && automatic.Count(r => r.Kind == "exit") == 2 &&
+    automatic.All(r=>r.Status=="ready" && r.Points[0].X==20 && r.Points[^1].X==r.X),
+    "two exits and boss at entry with no entities");
+var local = new POE2Radar.Core.Pathfinding.GoalRule(f.Code,true,"Bridge","Мост",false);
+var matched = nav.Update(world, false, false, [local]);
+Check(matched.Single().Label=="Мост" && matched[0].X==40, "custom tile pattern");
+Check(nav.Update(world with { Code="next",Generation=2 },false,false,[local]).Count==0,
+    "rules scoped to zone");
+Check(nav.Update(world with { Generation=3,Tiles=[new("Metadata/Terrain/Bridge.tdt",new XY(75,30))] },
+    false,false,[local]).Single().X==75,"resolve new instance coordinates");
+var shared = local with {Zone="*",Tile=false,Pattern="Metadata/Chests/Box", Exact=true};
+Check(nav.Update(world with { Objects = [new(shared.Pattern,new XY(18,20))] },
+    false,false,[shared]).Single().Source=="object","global exact entity rule");
+Check(nav.Update(corner, true, false, []).Single().Status=="unreachable","no diagonal corner cut for multiple routes");
+
 var directory = Directory.CreateTempSubdirectory("poe1-site-");
 try
 {
@@ -150,7 +188,7 @@ try
     portProbe.Stop();
     using (var server = new Poe1Server(directory.FullName, port))
     {
-        server.Publish(f with { Route = shortest }, "Tracking", true);
+        server.Publish(f with { Route = shortest, Routes = automatic }, "Tracking", true);
         server.Start();
         using var http = new HttpClient { BaseAddress = new Uri(server.Url) };
         Check((await http.GetStringAsync("/")).Contains("Маркеры"), "embedded dashboard");
@@ -160,6 +198,9 @@ try
         Check(state.GetProperty("route").GetProperty("points")[1].GetProperty("y").GetInt32() == 5,
             "dashboard route geometry");
         string session = state.GetProperty("session").GetString()!;
+        var tiles = await http.GetFromJsonAsync<System.Text.Json.JsonElement>($"/api/tiles?id={session}-{f.Generation}");
+        Check(tiles[0].GetProperty("path").GetString()==f.Tiles[0].Path &&
+            state.GetProperty("routes").GetArrayLength()==3, "dashboard landmarks and multiple routes");
         var bits = await http.GetByteArrayAsync($"/api/terrain?id={session}-{f.Generation}");
         Check((bits[286 / 8] & (1 << (286 % 8))) != 0, "packed dashboard geometry");
         Task<HttpResponseMessage> Post(Poe1Settings value) => http.PostAsync("/api/settings",
@@ -169,11 +210,13 @@ try
         http.DefaultRequestHeaders.Add("Origin", server.Url.TrimEnd('/'));
         Check((await Post(settings with { Scale = 50 })).StatusCode == HttpStatusCode.BadRequest,
             "reject extreme scale");
+        settings = settings with { Goals = [local,shared] };
         settings.Styles["monster"] = new("#445566", 7, false);
         Check((await Post(settings)).IsSuccessStatusCode &&
             !server.Settings.Show("Metadata/Monsters/Test"), "apply settings");
     }
     using var restored = new Poe1Server(directory.FullName, port);
+    Check(restored.Settings.Goals.SequenceEqual(settings.Goals),"persist zone and global rules");
     Check(restored.Settings.Styles["monster"] == settings.Styles["monster"], "restore settings");
 }
 finally { directory.Delete(true); }
