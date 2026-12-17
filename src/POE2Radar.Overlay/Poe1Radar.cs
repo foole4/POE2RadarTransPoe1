@@ -76,6 +76,7 @@ internal static class Poe1Radar
             try
             {
                 long nextReport = 0;
+                string lastGoals = "";
                 bool visible = false;
                 var router = new POE2Radar.Core.Pathfinding.Poe1ExitRouter();
                 var goals = new POE2Radar.Core.Pathfinding.Poe1Goals();
@@ -119,6 +120,21 @@ internal static class Poe1Radar
                             $"terrain={frame.Map?.Width ?? 0}x{frame.Map?.Height ?? 0} {live.Diagnostics} " +
                             $"route={frame.Route?.Status ?? "off"} exits={frame.Route?.Exits ?? 0} length={frame.Route?.Distance:F1} " +
                             $"tiles={frame.TileStatus} goals={frame.Routes.Count} ready={frame.Routes.Count(r => r.Points.Length > 0)}");
+                        if (frame == null)
+                        {
+                            lastGoals = "";
+                        }
+                        else
+                        {
+                            var details = string.Join(" | ", frame.Routes.Select(r =>
+                                $"{r.Source}@{r.X},{r.Y} {r.Status} {r.Path}" +
+                                (r.NearbyTile == null ? "" : $" nearby={r.NearbyTile}")));
+                            if (details != lastGoals)
+                            {
+                                log.WriteLine($"{DateTime.Now:HH:mm:ss} {frame.Code} goals: {details}");
+                                lastGoals = details;
+                            }
+                        }
                     }
                     panel.Draw(frame, live.Status, settings, toggle.Open);
                 }

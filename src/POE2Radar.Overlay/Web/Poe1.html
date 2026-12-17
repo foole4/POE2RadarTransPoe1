@@ -55,6 +55,10 @@ footer{padding:0 0 30px}kbd{font:12px Consolas,monospace;color:var(--text);backg
 .rule{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding:10px 0}
 .rule code{flex:1 1 260px;overflow-wrap:anywhere}
 summary{cursor:pointer;color:var(--gold);padding:10px 0}
+#targets{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,335px),1fr));align-items:start}
+.target{display:grid;gap:5px;min-width:0}
+.target button{text-align:left;white-space:normal;overflow-wrap:anywhere}
+.target code{overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -99,7 +103,7 @@ summary{cursor:pointer;color:var(--gold);padding:10px 0}
 <label><input type="checkbox" data-key="bosses">Боссы и арены</label>
 </div>
 <div id="targets" class="key"></div>
-<p class="hint">«?» означает ориентир по названию фрагмента карты. Объекты появляются при загрузке. Для маршрута при входе выберите фрагмент, который повторяется у нужной цели.</p>
+<p class="hint">Нажмите «Выход ?», чтобы подставить тайл в форму. Знак «?» означает предположение по имени файла. У загруженного перехода можно выбрать «Тайл рядом» и проверить его по кольцам на карте.</p>
 <form id="ruleForm">
 <div class="toolbar modes">
 <select id="source" aria-label="Источник"><option value="tile">Фрагмент карты</option><option value="object">Объект</option></select>
@@ -223,6 +227,13 @@ function list(){
   $('rows').replaceChildren(fragment);
 }
 let tiles=[],tileKey='',lastCatalog='',lastRules='',editingZone='';
+function chooseSource(path,tile,label){
+  $('source').value=tile?'tile':'object';
+  $('pattern').value=path;$('exact').checked=true;$('global').checked=false;
+  editingZone=frame.code;
+  $('goalName').value=(label||path.split('/').pop().split('.')[0]).slice(0,48);
+  $('goalName').focus();$('goalName').select();catalog();paint();
+}
 function catalog(){
   const tile=$('source').value==='tile', counts=new Map(), nearest=new Map();
   for(const o of (tile?tiles:frame?.objects||[])){
@@ -245,17 +256,13 @@ function catalog(){
     $('catalog').append(new Option('',path));
     const row=$('catalogRows').insertRow(),btn=document.createElement('button');
     btn.textContent='Выбрать';
-    btn.onclick=()=>{
-      $('pattern').value=path;$('exact').checked=true;editingZone=frame.code;
-      $('goalName').value=path.split('/').pop().split('.')[0].slice(0,48);
-      $('goalName').focus();$('goalName').select();catalog();paint();
-    };
+    btn.onclick=()=>chooseSource(path,tile);
     row.insertCell().append(btn);row.insertCell().textContent=nearest.get(path);row.insertCell().textContent=counts.get(path);row.insertCell().textContent=path;
   }
 }
 function rules(){
   if(!settings)return;
-  const key=JSON.stringify([frame?.code,settings.goals,$('otherZones').checked]);
+  const key=JSON.stringify([tileKey,frame?.code,settings.goals,$('otherZones').checked]);
   if(key===lastRules)return;
   lastRules=key;$('rules').replaceChildren();
   settings.goals.forEach((r,i)=>{
@@ -263,6 +270,11 @@ function rules(){
     const line=document.createElement('div'),title=document.createElement('b'),path=document.createElement('code'),del=document.createElement('button');
     line.className='rule';
     title.textContent=r.label+' · '+(r.zone==='*'?'Все зоны':r.zone);
+    if(r.tile&&tiles.length&&(r.zone==='*'||r.zone===frame?.code)){
+      const needle=r.pattern.toLowerCase();
+      const count=tiles.filter(t=>r.exact?t.path.toLowerCase()===needle:t.path.toLowerCase().includes(needle)).length;
+      title.textContent+=' · '+(count?'мест: '+count:'нет совпадений');
+    }
     path.textContent=(r.tile?'Фрагмент':'Объект')+(r.exact?' = ':' содержит ')+r.pattern;
     del.textContent='Удалить';del.onclick=()=>{settings.goals.splice(i,1);rules();changed()};
     line.append(title,path,del);$('rules').append(line);
@@ -288,10 +300,26 @@ function goals(){
   const messages={unreachable:'нет пути',planning:'поиск пути',arrived:'на месте',offGrid:'вне сетки'};
   $('targets').replaceChildren();
   for(const goal of frame.routes||[]){
-    const el=document.createElement('span');el.style.color=routeColor(goal.kind);
-    el.textContent=goal.label+' · '+(messages[goal.status]||Math.round(goal.distance)+' кл.');
-    el.title=(goal.source==='tile'?'Фрагмент':'Объект')+' · '+goal.x+', '+goal.y;
-    $('targets').append(el);
+    const row=document.createElement('div');
+    row.className='target';
+    const tile=goal.source==='tile';
+    const label=goal.label.replace(/ *[?]$/,'');
+    const detail=messages[goal.status]||Math.round(goal.distance)+' кл.';
+    function option(path,isTile,text){
+      const btn=document.createElement('button'),caption=document.createElement('code');
+      btn.type='button';btn.textContent=text;btn.style.color=routeColor(goal.kind);
+      btn.onclick=()=>chooseSource(path,isTile,label);
+      caption.textContent=path;
+      row.append(btn,caption);
+    }
+    option(goal.path,tile,goal.label+' · '+detail+' · '+(tile?'Тайл':'Объект')+' '+goal.x+' / '+goal.y);
+    if(goal.nearbyTile)option(goal.nearbyTile,true,'Тайл рядом · проверить');
+    if(goal.status==='unreachable'){
+      const reason=document.createElement('small');
+      reason.textContent=tile?'Нет доступного подхода в радиусе 16 клеток.':'Нет пути к клетке объекта или двери.';
+      row.append(reason);
+    }
+    $('targets').append(row);
   }
   if(frame.routes?.length===32)$('targets').append('Показаны первые 32 цели. Уточните правила.');
   if(!$('targets').childElementCount)$('targets').textContent='Нет дополнительных целей в зоне';

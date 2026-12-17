@@ -179,6 +179,34 @@ Check(nav.Update(world with { Objects = [new(shared.Pattern,new XY(18,20))] },
     false,false,[shared]).Single().Source=="object","global exact entity rule");
 Check(nav.Update(corner, true, false, []).Single().Status=="unreachable","no diagonal corner cut for multiple routes");
 
+const string togglePath = "Metadata/MiscellaneousObjects/AreaTransitionToggleable";
+var loaded = world with { Objects = [new(togglePath, new XY(81.5f,21.5f))] };
+var activeExit = nav.Update(loaded,true,false,[]).Single(r => r.Source == "object");
+Check(activeExit.Path == togglePath && activeExit.NearbyTile == world.Tiles[0].Path,
+    "preserve tile source when a live transition supersedes it");
+Check(automatic.Single(r=>r.X==80).Path == world.Tiles[0].Path,
+    "identify automatic exit before objects load");
+
+var split = new byte[40*5];
+for (int x = 0; x <= 8; x++) split[80+x] = 1;
+split[90] = 1; // isolated pocket at the centre of the selected wall
+const string wall = "Metadata/Terrain/Prison/Features/prison_wall_straight_hole_v01_01.tdt";
+var prison = world with
+{
+    Grid = new XY(1.5f, 2.5f), Map = new Poe2Live.TerrainData(split,40,5),
+    Tiles = [new(wall,new XY(10.5f,2.5f))]
+};
+var wallRule = local with { Pattern = wall, Exact = true };
+Check(nav.Update(prison,false,false,[wallRule],1).Single().Status == "planning",
+    "continue through alternative tile approaches on the next tick");
+var approach = nav.Update(prison,false,false,[wallRule]).Single();
+Check(approach.Status == "ready" && approach.Points[^1].X==8 && approach.Points[^1].Y==2,
+    "approach wall from accessible side without crossing blocked cell");
+Check(nav.Update(prison with { Tiles = [new(wall,new XY(32.5f,2.5f))] },
+    false,false,[wallRule]).Single().Status=="unreachable", "no remote snap beyond 16 cells");
+Check(nav.Update(prison with {Tiles=[]}, false,false,[wallRule]).Count==0,
+    "absent tile does not report unreachable");
+
 var directory = Directory.CreateTempSubdirectory("poe1-site-");
 try
 {

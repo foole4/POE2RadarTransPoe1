@@ -5,16 +5,16 @@ namespace POE2Radar.Core.Pathfinding;
 
 public sealed record GoalRule(string Zone, bool Tile, string Pattern, string Label, bool Exact = true);
 public sealed record GoalRoute(string Label, string Kind, string Source, int X, int Y, string Status,
-    float Distance, PathCell[] Points);
+    float Distance, PathCell[] Points, string Path, string? NearbyTile);
 
 /// <summary>Resolve rules against this instance. Persist only paths and area codes, never coordinates.</summary>
 public sealed class Poe1Goals
 {
-    readonly record struct Target(PathCell Cell, string Label, string Kind, string Source);
+    readonly record struct Target(PathCell Cell, string Label, string Kind, string Source, string Path);
     readonly List<Target> staticTargets = [];
     (IReadOnlyList<Poe1Live.Dot> Tiles, IReadOnlyList<GoalRule> Rules, bool Exits, bool Bosses, string Zone)? tileKey;
     readonly Dictionary<PathCell, Poe1Live.Dot> knownExits = [];
-    readonly Dictionary<PathCell, Field> fields = [];
+    readonly Dictionary<(PathCell Cell, bool Tile), Field> fields = [];
     uint generation;
     Poe2Live.TerrainData? terrain;
     const int MaxRoutes = 32;
@@ -61,7 +61,7 @@ public sealed class Poe1Goals
             if (kind == null || kind == "exit" && !allExits || kind == "boss" && !bosses) return;
             var cell = Cell(p);
             string label = rule?.Label ?? (kind == "exit" ? "Выход" : "Босс") + (tile ? " ?" : "");
-            (tile ? staticTargets : targets).Add(new(cell, label, kind, tile ? "tile" : "object"));
+            (tile ? staticTargets : targets).Add(new(cell, label, kind, tile ? "tile" : "object", dot.Path));
         }
         foreach (var dot in knownExits.Values) Consider(dot, false);
         foreach (var dot in frame.Objects)
@@ -80,19 +80,31 @@ public sealed class Poe1Goals
                 o.Source == "object" && o.Kind == t.Kind && Math.Abs(o.Cell.X-t.Cell.X) <= 16 &&
                 Math.Abs(o.Cell.Y-t.Cell.Y) <= 16))
             .DistinctBy(t => t.Cell).Take(MaxRoutes).ToArray();
-        var keys = chosen.Select(t => t.Cell).ToHashSet();
+        var keys = chosen.Select(t => (t.Cell, t.Source == "tile")).ToHashSet();
         foreach (var old in fields.Keys.Where(k => !keys.Contains(k)).ToArray()) fields.Remove(old);
         var result = new List<GoalRoute>();
         if (!Inside(frame.Grid)) return result;
         int remaining = chosen.Length;
         foreach (var t in chosen)
         {
-            if (!fields.TryGetValue(t.Cell, out var field))
-                fields[t.Cell] = field = new Field(terrain, t.Cell, t.Source == "tile" ? 16 : 1);
+            bool tile = t.Source == "tile";
+            if (!fields.TryGetValue((t.Cell, tile), out var field))
+                fields[(t.Cell, tile)] = field = new Field(terrain, t.Cell, tile ? 16 : 1);
             int slice = budget / remaining--;
             int used = field.Trace(Cell(frame.Grid), slice, out var points, out var distance, out var state);
             budget -= used;
-            result.Add(new(t.Label, t.Kind, t.Source, t.Cell.X, t.Cell.Y, state, distance, points));
+            // Keep the guessed landmark accessible even after its route is replaced by a loaded exit.
+            string? nearby = null;
+            if (!tile && Poe1ExitRouter.IsExit(t.Path))
+            {
+                var candidate = staticTargets.Where(o => Guess(o.Path, true) == "exit" &&
+                    Math.Abs(o.Cell.X - t.Cell.X) <= 16 && Math.Abs(o.Cell.Y - t.Cell.Y) <= 16)
+                    .OrderBy(o => (o.Cell.X - t.Cell.X) * (o.Cell.X - t.Cell.X) +
+                                  (o.Cell.Y - t.Cell.Y) * (o.Cell.Y - t.Cell.Y))
+                    .Select(o => o.Path).FirstOrDefault();
+                nearby = candidate;
+            }
+            result.Add(new(t.Label, t.Kind, t.Source, t.Cell.X, t.Cell.Y, state, distance, points, t.Path, nearby));
         }
         return result;
     }
@@ -108,6 +120,7 @@ public sealed class Poe1Goals
         readonly byte[][] pages;
         readonly int w;
         const int End = 9;
+        readonly Queue<(int Distance, int Cell)> approaches;
 
         byte Get(int i) => pages[i >> 12]?[i & 4095] ?? 0;
         void Visit(int i, byte direction)
@@ -121,18 +134,36 @@ public sealed class Poe1Goals
             grid = new(map);
             w = map.Width;
             pages = new byte[(map.Walkable.Length + 4095) >> 12][];
-            // A tile centre or a door may be blocked. Seed only the closest open cells.
-            int best = radius * radius;
-            var starts = new List<int>();
+            // A tile can straddle several disconnected rooms. Try the closest cells
+            // first, then the next component only once the previous search is exhausted.
+            var starts = new List<(int Distance, int Cell)>();
             for (int y = -radius; y <= radius; y++)
             for (int x = -radius; x <= radius; x++)
             {
                 int d = x*x + y*y;
-                if (d > best || grid.Read(target.X+x, target.Y+y) == 0) continue;
-                if (d < best) { starts.Clear(); best = d; }
-                starts.Add((target.Y+y)*w + target.X+x);
+                if (d > radius*radius || grid.Read(target.X+x, target.Y+y) == 0) continue;
+                starts.Add((d, (target.Y+y)*w + target.X+x));
             }
-            foreach (int start in starts) Visit(start, End);
+            starts.Sort();
+            if (radius == 1 && starts.Count > 0 && starts[0].Distance == 0)
+                starts.RemoveRange(1, starts.Count - 1);
+            approaches = new(starts);
+        }
+
+        bool StartComponent()
+        {
+            while (approaches.TryDequeue(out var first))
+            {
+                if (Get(first.Cell) != 0) continue;
+                Visit(first.Cell, End);
+                while (approaches.TryPeek(out var other) && other.Distance == first.Distance)
+                {
+                    approaches.Dequeue();
+                    if (Get(other.Cell) == 0) Visit(other.Cell, End);
+                }
+                return true;
+            }
+            return false;
         }
 
         public int Trace(PathCell from, int budget, out PathCell[] path, out float length, out string status)
@@ -142,8 +173,10 @@ public sealed class Poe1Goals
             int used = 0;
             if (grid.Read(from.X, from.Y) == 0) { status = "offGrid"; return 0; }
             int start = from.Y*w + from.X;
-            while (Get(start) == 0 && used < budget && frontier.TryDequeue(out int u))
+            while (Get(start) == 0 && used < budget)
             {
+                if (frontier.Count == 0 && !StartComponent()) break;
+                int u = frontier.Dequeue();
                 used++;
                 int x = u % w, y = u / w;
                 for (int i = 0; i < Steps.Length; i++)
@@ -157,7 +190,7 @@ public sealed class Poe1Goals
             }
             if (Get(start) == 0)
             {
-                status = frontier.Count == 0 ? "unreachable" : "planning";
+                status = frontier.Count == 0 && approaches.Count == 0 ? "unreachable" : "planning";
                 return used;
             }
             var turns = new List<PathCell>();
