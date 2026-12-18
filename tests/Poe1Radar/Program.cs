@@ -163,7 +163,8 @@ var world = f with
         new("Metadata/Terrain/BossArena.tdt", new XY(70,70)),
         new("Metadata/Terrain/Bridge.tdt", new XY(40,50))]
 };
-var automatic = nav.Update(world, true, true, []);
+var defaults = new Poe1Catalog(1, [new("tile","name","boss","Босс","boss")], new()).Compile();
+var automatic = nav.Update(world, true, true, defaults);
 Check(automatic.Count == 3 && automatic.Count(r => r.Kind == "exit") == 2 &&
     automatic.All(r=>r.Status=="ready" && r.Points[0].X==20 && r.Points[^1].X==r.X),
     "two exits and boss at entry with no entities");
@@ -214,6 +215,10 @@ try
     portProbe.Start();
     var port = ((IPEndPoint)portProbe.LocalEndpoint).Port;
     portProbe.Stop();
+    string settingsPath = Path.Combine(directory.FullName,"poe1.json");
+    string bookPath = Path.Combine(directory.FullName,"Poe1Landmarks.json");
+    File.WriteAllText(settingsPath, System.Text.Json.JsonSerializer.Serialize(new { goals = new[]{local,shared} },
+        System.Text.Json.JsonSerializerOptions.Web));
     using (var server = new Poe1Server(directory.FullName, port))
     {
         server.Publish(f with { Route = shortest, Routes = automatic }, "Tracking", true);
@@ -238,13 +243,46 @@ try
         http.DefaultRequestHeaders.Add("Origin", server.Url.TrimEnd('/'));
         Check((await Post(settings with { Scale = 50 })).StatusCode == HttpStatusCode.BadRequest,
             "reject extreme scale");
-        settings = settings with { Goals = [local,shared] };
+        Check(File.Exists(bookPath) && File.Exists(settingsPath+".before-catalog") &&
+            server.Goals.Contains(local) && server.Goals.Contains(shared), "migrate and back up legacy goals");
+        var waypoint = server.Goals.Single(r => r.Pattern == "waypoint");
+        Check(waypoint.Matches("Metadata/Terrain/Forest/WayPoint_01.tdt") &&
+            !waypoint.Matches("Metadata/Terrain/Waypoint/Stone.tdt"), "case-insensitive filename only");
+        var personal = local with {Pattern="boss",Label="Арена",FileNameOnly=true};
+        Check(nav.Update(world,false,true,[..server.Goals,personal]).Any(g=>g.Label=="Арена"),
+            "local rule overrides global tile");
+        var response = await http.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/landmarks");
+        var book = System.Text.Json.JsonSerializer.Deserialize<Poe1Catalog>(response.GetProperty("data"),
+            System.Text.Json.JsonSerializerOptions.Web)!;
+        var revision = response.GetProperty("revision").GetString()!;
+        Task<HttpResponseMessage> SaveBook(Poe1Catalog value, string rev)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post,"/api/landmarks");
+            request.Headers.Add("X-Catalog-Revision",rev);
+            request.Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(value,
+                System.Text.Json.JsonSerializerOptions.Web),Encoding.UTF8,"application/json");
+            return http.SendAsync(request);
+        }
+        var invalid = book with { Global = [..book.Global, book.Global[0]] };
+        Check((await SaveBook(invalid,revision)).StatusCode == HttpStatusCode.BadRequest,
+            "reject duplicate in same scope");
+        var changed = book with { Global = book.Global.Where(r=>r.Pattern!="boss")
+            .Select(r=>r.Pattern=="waypoint"?r with { Label="Маяк" }:r).ToArray() };
+        changed.Zones.Add("1_1_7_1",[new("tile","name","hole","Дыра")]);
+        Check((await SaveBook(changed,revision)).IsSuccessStatusCode && server.Goals.Any(r=>r.Label=="Маяк")
+            && server.Goals.Any(r=>r.Zone=="1_1_7_1"),"rename global and add zone");
+        Check(!nav.Update(world,true,true,server.Goals).Any(g=>g.Kind=="boss"),
+            "deleted boss rule no longer produces tile routes");
+        Check((await SaveBook(book,revision)).StatusCode == HttpStatusCode.Conflict,
+            "reject stale catalog write");
         settings.Styles["monster"] = new("#445566", 7, false);
         Check((await Post(settings)).IsSuccessStatusCode &&
             !server.Settings.Show("Metadata/Monsters/Test"), "apply settings");
     }
     using var restored = new Poe1Server(directory.FullName, port);
-    Check(restored.Settings.Goals.SequenceEqual(settings.Goals),"persist zone and global rules");
+    Check(restored.Goals.Contains(shared) && restored.Goals.Contains(local) &&
+        restored.Goals.All(r=>r.Pattern!="boss") && restored.Goals.Any(r=>r.Label=="Маяк") &&
+        File.Exists(bookPath+".bak"),"persist separate catalog without restoring deleted defaults");
     Check(restored.Settings.Styles["monster"] == settings.Styles["monster"], "restore settings");
 }
 finally { directory.Delete(true); }

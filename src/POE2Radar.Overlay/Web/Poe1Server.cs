@@ -22,6 +22,8 @@ public sealed class Poe1Server : IDisposable
 
     readonly HttpListener listener = new();
     readonly string file;
+    readonly Poe1CatalogStore catalog;
+    public IReadOnlyList<POE2Radar.Core.Pathfinding.GoalRule> Goals => catalog.Rules;
     readonly string origin;
     readonly string session = Guid.NewGuid().ToString("N");
     volatile Snapshot snapshot = new(null, "Waiting", false);
@@ -32,6 +34,12 @@ public sealed class Poe1Server : IDisposable
     public Poe1Server(string directory, int port = 7777)
     {
         file = Path.Combine(directory, "poe1.json");
+        try { catalog = new(directory, file); }
+        catch (JsonException e)
+        {
+            throw new InvalidDataException($"Invalid PoE1 catalog or legacy settings in {directory}. " +
+                "Check Poe1Landmarks.json and poe1.json. Files were not overwritten.", e);
+        }
         origin = $"http://localhost:{port}";
         listener.Prefixes.Add(Url);
         if (!File.Exists(file)) return;
@@ -86,12 +94,23 @@ public sealed class Poe1Server : IDisposable
         }
         ctx.Response.Headers["X-Frame-Options"] = "DENY";
         ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
-        if (req.HttpMethod == "POST" && path == "/api/settings")
+        if (req.HttpMethod == "POST" && path is "/api/settings" or "/api/landmarks")
         {
             if (req.Headers["Origin"] != origin || req.ContentType?.Split(';')[0] != "application/json" ||
-                req.ContentLength64 is < 1 or > 1048576)
+                req.ContentLength64 < 1 || req.ContentLength64 > (path == "/api/landmarks" ? 8388608 : 1048576))
             {
                 ApiServer.Write(ctx, 403, "{}");
+                return;
+            }
+            if (path == "/api/landmarks")
+            {
+                var data = JsonSerializer.Deserialize<Poe1Catalog>(req.InputStream, Json) ?? throw new JsonException();
+                if (!catalog.Replace(req.Headers["X-Catalog-Revision"], data))
+                {
+                    ApiServer.Write(ctx, 409, "{}");
+                    return;
+                }
+                Send(new { catalog.Revision, catalog.Data });
                 return;
             }
             var next = JsonSerializer.Deserialize<Poe1Settings>(req.InputStream, Json);
@@ -110,6 +129,7 @@ public sealed class Poe1Server : IDisposable
         switch (path)
         {
             case "/": ApiServer.WriteHtml(ctx, Page); break;
+            case "/api/landmarks": Send(new { catalog.Revision, catalog.Data }); break;
             case "/api/settings": Send(prefs); break;
             case "/api/defaults": Send(new Poe1Settings()); break;
             case "/state":

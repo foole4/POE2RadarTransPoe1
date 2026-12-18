@@ -26,6 +26,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Web\Poe1.html" LogicalName="Poe1.html" />
+    <EmbeddedResource Include="..\..\Poe1Landmarks.json" LogicalName="Poe1Landmarks.json" />
     <EmbeddedResource Include="Web\default_watched.json" />
     <!-- Atlas content icons (#5): in-game content art drawn above fogged/tracked map nodes. -->
     <EmbeddedResource Include="Assets\AtlasIcons\*.png" />

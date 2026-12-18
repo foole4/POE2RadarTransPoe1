@@ -50,7 +50,7 @@ footer{padding:0 0 30px}kbd{font:12px Consolas,monospace;color:var(--text);backg
 @media(max-width:920px){.layout{grid-template-columns:1fr}.stats{gap:12px}.stats div{padding-left:10px}.stats b{font-size:14px}.view{min-height:320px}.toolbar .row{flex-wrap:wrap}header small{display:none}}
 @media(max-width:480px){.style{grid-template-columns:1fr 32px 56px 20px;gap:6px}.tabs button{padding-inline:8px}.stats{flex-wrap:wrap}strong{font-size:18px}header{gap:7px}.content{padding:12px}.calibrate{grid-template-columns:1fr 22% 68px}}
 .modes{padding:10px 0;justify-content:flex-start;flex-wrap:wrap;gap:12px 22px}
-#pattern,#goalName{font:inherit;padding:9px;min-width:0;background:#121110;border:1px solid #494036;border-radius:5px}
+#pattern,#goalName,#zoneCode{font:inherit;padding:9px;min-width:0;background:#121110;border:1px solid #494036;border-radius:5px}
 #pattern{flex:1 1 260px}#targets{background:#121110;border-radius:6px;font-size:14px}
 .rule{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding:10px 0}
 .rule code{flex:1 1 260px;overflow-wrap:anywhere}
@@ -59,6 +59,11 @@ summary{cursor:pointer;color:var(--gold);padding:10px 0}
 .target{display:grid;gap:5px;min-width:0}
 .target button{text-align:left;white-space:normal;overflow-wrap:anywhere}
 .target code{overflow-wrap:anywhere}
+#rules .tag{margin:16px 0 8px}
+#rules b{overflow-wrap:anywhere}
+#ruleForm{padding:8px 14px;background:#141312;border:1px solid var(--line);border-radius:7px}
+#ruleForm input,#ruleForm select,#findRule{max-width:100%}
+#rules{max-height:460px;overflow:auto}
 </style>
 </head>
 <body>
@@ -100,28 +105,37 @@ summary{cursor:pointer;color:var(--gold);padding:10px 0}
 <div class="toolbar modes">
 <label><input type="checkbox" data-key="exitRoute">Выходы</label>
 <label><input type="checkbox" data-key="allExits">Все выходы вместо ближайшего</label>
-<label><input type="checkbox" data-key="bosses">Боссы и арены</label>
+<label><input type="checkbox" data-key="bosses">Боссы</label>
 </div>
 <div id="targets" class="key"></div>
 <p class="hint">Нажмите «Выход ?», чтобы подставить тайл в форму. Знак «?» означает предположение по имени файла. У загруженного перехода можно выбрать «Тайл рядом» и проверить его по кольцам на карте.</p>
+<div class="toolbar modes"><h2>Справочник целей</h2><small id="bookStatus" role="status">Загрузка…</small>
+<button class="right" id="downloadBook">Скачать JSON</button></div>
 <form id="ruleForm">
 <div class="toolbar modes">
-<select id="source" aria-label="Источник"><option value="tile">Фрагмент карты</option><option value="object">Объект</option></select>
-<input id="pattern" list="catalog" placeholder="Путь или часть пути" maxlength="256" minlength="2" required autocomplete="off">
-<datalist id="catalog"></datalist>
-<input id="goalName" placeholder="Название цели" maxlength="48" required>
-<button class="active" type="submit">Добавить маршрут</button>
+<label>Область <select id="scope"><option value="current">Текущая локация</option><option value="global">Все локации</option><option value="zone">По коду локации</option></select></label>
+<input id="zoneCode" placeholder="Код, например 1_1_7_1" pattern="[A-Za-z0-9_\\-]{1,64}" maxlength="64" list="codes" hidden disabled><datalist id="codes"></datalist>
+<select id="source" aria-label="Источник"><option value="tile">Тайл</option><option value="object">Объект</option></select>
+<select id="match" aria-label="Сопоставление"><option value="exact">Точный путь</option><option value="name">Имя содержит</option><option value="contains">Путь содержит</option></select>
+<select id="ruleKind" aria-label="Тип цели"><option value="custom">Своя цель</option><option value="boss">Босс</option></select>
 </div>
 <div class="toolbar modes">
-<label><input type="checkbox" id="exact" checked>Точный путь</label>
-<label><input type="checkbox" id="global">Для всех зон</label>
-<small id="matchCount"></small>
+<input id="pattern" list="catalog" placeholder="Путь или часть имени" maxlength="256" minlength="2" required autocomplete="off">
+<datalist id="catalog"></datalist>
+<input id="goalName" placeholder="Название цели" maxlength="48" required>
+<button class="active" id="commitRule" type="submit">Добавить</button>
+<button type="button" id="cancelRule" hidden>Отмена</button>
 </div>
+<small id="matchCount"></small>
 </form>
 <details><summary id="catalogSummary">Каталог зоны</summary>
 <div class="tablebox"><table><thead><tr><th>Цель</th><th>До ближайшего, кл.</th><th>Мест</th><th>Путь</th></tr></thead><tbody id="catalogRows"></tbody></table></div>
 </details>
-<div class="toolbar modes"><b>Сохранённые цели</b><label><input type="checkbox" id="otherZones">Показать другие зоны</label></div>
+<div class="toolbar modes">
+<select id="filterZone" aria-label="Раздел справочника"><option value="current">Общие и текущая зона</option><option value="*">Только общие</option><option value="all">Весь справочник</option></select>
+<input type="search" id="findRule" placeholder="Поиск по имени, пути или коду">
+<small id="ruleCount"></small>
+</div>
 <div id="rules"></div>
 </div>
 </section>
@@ -228,10 +242,11 @@ function list(){
 }
 let tiles=[],tileKey='',lastCatalog='',lastRules='',editingZone='';
 function chooseSource(path,tile,label){
+  if(saving)return;
   $('source').value=tile?'tile':'object';
-  $('pattern').value=path;$('exact').checked=true;$('global').checked=false;
+  $('pattern').value=path;$('match').value='exact';
   editingZone=frame.code;
-  $('goalName').value=(label||path.split('/').pop().split('.')[0]).slice(0,48);
+  if(!editing)$('goalName').value=(label||path.split('/').pop().split('.')[0]).slice(0,48);
   $('goalName').focus();$('goalName').select();catalog();paint();
 }
 function catalog(){
@@ -244,7 +259,7 @@ function catalog(){
   }
   const term=$('pattern').value.toLowerCase().trim();
   const paths=[...counts.keys()].filter(k=>k.toLowerCase().includes(term)).sort((a,b)=>nearest.get(a)-nearest.get(b));
-  const matched=paths.filter(k=>!$('exact').checked||k.toLowerCase()===term);
+  const matched=paths.filter(k=>matches(k,term,$('match').value));
   const count=matched.reduce((n,k)=>n+counts.get(k),0);
   $('matchCount').textContent=term?'Совпадений в зоне: '+count:'Выберите путь в каталоге ниже';
   $('catalogSummary').textContent=(tile?'Фрагменты карты':'Объекты')+' · '+paths.length+' путей';
@@ -260,41 +275,138 @@ function catalog(){
     row.insertCell().append(btn);row.insertCell().textContent=nearest.get(path);row.insertCell().textContent=counts.get(path);row.insertCell().textContent=path;
   }
 }
-function rules(){
-  if(!settings)return;
-  const key=JSON.stringify([tileKey,frame?.code,settings.goals,$('otherZones').checked]);
-  if(key===lastRules)return;
-  lastRules=key;$('rules').replaceChildren();
-  settings.goals.forEach((r,i)=>{
-    if(!$('otherZones').checked&&r.zone!=='*'&&r.zone!==frame?.code)return;
-    const line=document.createElement('div'),title=document.createElement('b'),path=document.createElement('code'),del=document.createElement('button');
-    line.className='rule';
-    title.textContent=r.label+' · '+(r.zone==='*'?'Все зоны':r.zone);
-    if(r.tile&&tiles.length&&(r.zone==='*'||r.zone===frame?.code)){
-      const needle=r.pattern.toLowerCase();
-      const count=tiles.filter(t=>r.exact?t.path.toLowerCase()===needle:t.path.toLowerCase().includes(needle)).length;
-      title.textContent+=' · '+(count?'мест: '+count:'нет совпадений');
+let book,editing=null,saving=false;
+const modes={exact:'точный путь',contains:'путь содержит',name:'имя содержит'};
+function matches(path,term,mode){
+  path=path.toLowerCase();term=term.toLowerCase();
+  if(mode==='name')return path.split('/').pop().includes(term);
+  return mode==='exact'?path===term:path.includes(term);
+}
+function bookStatus(text,error=false){
+  $('bookStatus').textContent=text;
+  $('bookStatus').style.color=error?'#ff9684':'var(--green)';
+}
+function scopeChanged(){
+  const manual=$('scope').value==='zone';
+  $('zoneCode').hidden=$('zoneCode').disabled=!manual;
+  $('zoneCode').required=manual;
+}
+function clearForm(){
+  editing=null;editingZone='';
+  $('ruleForm').reset();scopeChanged();
+  $('commitRule').textContent='Добавить';$('cancelRule').hidden=true;
+  catalog();paint();
+}
+function editRule(zone,index,r){
+  editing={zone,index};
+  $('scope').value=zone==='*'?'global':'zone';
+  $('zoneCode').value=zone==='*'?'':zone;scopeChanged();
+  $('source').value=r.source;$('ruleKind').value=r.kind;$('match').value=r.match;
+  $('goalName').value=r.label;$('pattern').value=r.pattern;
+  $('commitRule').textContent='Сохранить';$('cancelRule').hidden=false;
+  $('goalName').focus();$('goalName').select();catalog();paint();
+}
+function entries(data,zone){
+  if(zone==='*')return data.global;
+  if(!Object.hasOwn(data.zones,zone))Object.defineProperty(data.zones,zone,{value:[],enumerable:true,configurable:true});
+  return data.zones[zone];
+}
+async function commit(zone,index,entry,newZone=zone){
+  if(!book||saving)return;
+  const data=structuredClone(book.data);
+  if(index!=null){
+    entries(data,zone).splice(index,1);
+    if(zone!=='*'&&!data.zones[zone].length)delete data.zones[zone];
+  }
+  if(entry){
+    const group=entries(data,newZone);
+    if(group.some(r=>r.source===entry.source&&r.match===entry.match&&r.pattern.toLowerCase()===entry.pattern.toLowerCase())){
+      bookStatus('Такое правило уже есть. Нажмите «Изменить».',true);return;
     }
-    path.textContent=(r.tile?'Фрагмент':'Объект')+(r.exact?' = ':' содержит ')+r.pattern;
-    del.textContent='Удалить';del.onclick=()=>{settings.goals.splice(i,1);rules();changed()};
-    line.append(title,path,del);$('rules').append(line);
-  });
-  if(!$('rules').childElementCount)$('rules').textContent='Пока нет своих целей';
+    group.splice(index!=null&&zone===newZone?index:group.length,0,entry);
+  }
+  saving=true;bookStatus('Сохранение…');
+  $('ruleForm').inert=$('rules').inert=true;
+  try{
+    const response=await fetch('/api/landmarks',{method:'POST',
+      headers:{'Content-Type':'application/json','X-Catalog-Revision':book.revision},body:JSON.stringify(data)});
+    if(response.status===409){bookStatus('Справочник изменён. Обновите страницу. После правки файла перезапустите радар.',true);return}
+    if(!response.ok)throw Error(response.status);
+    book=await response.json();
+    clearForm();
+    if(entry)$('filterZone').value='all';
+    $('findRule').value='';rules();bookStatus('Справочник сохранён');
+  }catch{bookStatus('Сохранить не удалось. Проверьте данные и соединение.',true)}
+  finally{saving=false;$('ruleForm').inert=$('rules').inert=false}
+}
+function rules(){
+  if(!book)return;
+  const q=$('findRule').value.trim().toLowerCase(),filter=$('filterZone');
+  const codes=Object.keys(book.data.zones).sort();
+  const key=JSON.stringify([tileKey,frame?.code,book.revision,filter.value,q]);
+  if(key===lastRules)return;
+  lastRules=key;
+  const prior=filter.value;
+  filter.length=3;$('codes').replaceChildren();
+  for(const code of codes){
+    filter.add(new Option(code,'zone:'+code));$('codes').append(new Option('',code));
+  }
+  filter.value=[...filter.options].some(o=>o.value===prior)?prior:'all';
+  $('rules').replaceChildren();
+  let count=0;
+  for(const zone of ['*',...codes]){
+    if(filter.value==='current'&&zone!=='*'&&zone!==frame?.code)continue;
+    if(filter.value==='*'&&zone!=='*')continue;
+    if(filter.value.startsWith('zone:')&&filter.value.slice(5)!==zone)continue;
+    const group=document.createElement('div'),head=document.createElement('div');
+    head.className='tag';head.textContent=zone==='*'?'Общие для всех локаций':zone===frame?.code?frame.name+' · '+zone:zone;
+    group.append(head);
+    entries(book.data,zone).forEach((r,i)=>{
+      if(![r.label,r.pattern,zone].some(text=>text.toLowerCase().includes(q)))return;
+      count++;
+      const line=document.createElement('div'),title=document.createElement('b'),path=document.createElement('code'),
+        edit=document.createElement('button'),del=document.createElement('button');
+      line.className='rule';title.textContent=r.label;
+      if(r.source==='tile'&&tiles.length&&(zone==='*'||zone===frame?.code)){
+        const n=tiles.filter(t=>matches(t.path,r.pattern,r.match)).length;
+        title.textContent+=' · '+(n?'мест: '+n:'нет совпадений');
+      }
+      path.textContent=(r.source==='tile'?'Тайл':'Объект')+' · '+modes[r.match]+' · '+r.pattern;
+      edit.textContent='Изменить';edit.onclick=()=>editRule(zone,i,r);
+      del.textContent='Удалить';del.onclick=()=>{
+        if(confirm('Удалить «'+r.label+'» '+(zone==='*'?'для всех локаций':'для '+zone)+'?'))commit(zone,i,null);
+      };
+      line.append(title,path,edit,del);group.append(line);
+    });
+    if(group.childElementCount>1)$('rules').append(group);
+  }
+  $('ruleCount').textContent='Показано правил: '+count;
+  if(!count)$('rules').textContent='Нет подходящих правил';
 }
 $('pattern').oninput=()=>{editingZone=frame?.code;catalog();paint()};
-$('exact').onchange=()=>{catalog();paint()};$('otherZones').onchange=rules;
-$('source').onchange=()=>{$('pattern').value='';editingZone='';catalog()};
+$('match').onchange=()=>{catalog();paint()};
+$('source').onchange=()=>{catalog();paint()};
+$('scope').onchange=()=>{scopeChanged();editingZone=frame?.code};
+$('filterZone').onchange=rules;$('findRule').oninput=rules;
+$('cancelRule').onclick=clearForm;
+$('downloadBook').onclick=()=>{
+  if(!book)return;
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(book.data,null,2)],{type:'application/json'}));
+  a.download='Poe1Landmarks.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
 $('ruleForm').onsubmit=e=>{
   e.preventDefault();
-  const zone=$('global').checked?'*':frame?.code;
-  const pattern=$('pattern').value.trim(),label=$('goalName').value.trim(),tile=$('source').value==='tile',exact=$('exact').checked;
-  if(!zone||!settings||pattern.length<2||!label){status('Укажите зону, путь и имя',true);return}
-  if(zone!=='*'&&editingZone&&editingZone!==zone){status('Зона изменилась. Выберите путь заново.',true);return}
-  const index=settings.goals.findIndex(g=>g.tile===tile&&g.zone===zone&&g.pattern===pattern&&g.exact===exact);
-  if(index<0&&settings.goals.length>=500){status('Достигнут лимит 500 целей',true);return}
-  settings.goals[index<0?settings.goals.length:index]={zone,tile,pattern,label,exact};
-  $('pattern').value='';$('goalName').value='';editingZone='';rules();catalog();changed();
+  let zone=$('scope').value==='global'?'*':$('scope').value==='zone'?$('zoneCode').value.trim():frame?.code;
+  const pattern=$('pattern').value.trim(),label=$('goalName').value.trim(),source=$('source').value,match=$('match').value;
+  if(!zone||!book||pattern.length<2||!label){bookStatus('Укажите зону, образец и название.',true);return}
+  if(match==='name'&&/[\\/]/.test(pattern)){bookStatus('Укажите имя без папок или выберите «Путь содержит».',true);return}
+  if($('scope').value==='current'&&editingZone&&editingZone!==zone){bookStatus('Зона изменилась. Выберите путь заново.',true);return}
+  zone=Object.keys(book.data.zones).find(k=>k.toLowerCase()===zone.toLowerCase())||zone;
+  commit(editing?.zone??zone,editing?.index,{source,match,pattern,label,kind:$('ruleKind').value},zone);
 };
+get('/api/landmarks').then(data=>{book=data;rules();bookStatus('Автозагрузка при входе в зону')})
+  .catch(()=>bookStatus('Справочник недоступен',true));
 const routeColor=kind=>kind==='boss'?'#ff6073':kind==='custom'?'#56fad5':'#ffbf4c';
 function goals(){
   const messages={unreachable:'нет пути',planning:'поиск пути',arrived:'на месте',offGrid:'вне сетки'};
@@ -373,7 +485,7 @@ function paint(){
     ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.setLineDash([4,3]);
     for(const o of ($('source').value==='tile'?tiles:frame.objects)){
       const path=o.path.toLowerCase();
-      if(o.x==null||!($('exact').checked?path===term:path.includes(term)))continue;
+      if(o.x==null||!matches(path,term,$('match').value))continue;
       ctx.beginPath();ctx.arc(...project(o.x,o.y),14,0,Math.PI*2);ctx.stroke();
     }
     ctx.setLineDash([]);
@@ -430,7 +542,7 @@ document.querySelectorAll('[data-pane]').forEach(btn=>btn.onclick=()=>{
   document.querySelectorAll('[data-pane]').forEach(b=>{b.classList.toggle('active',b===btn);$(b.dataset.pane).hidden=b!==btn});
 });
 $('reset').onclick=async()=>{
-  try{const savedGoals=settings.goals;settings=await get('/api/defaults');settings.goals=savedGoals;controls();changed()}catch{status('Нет связи',true)}
+  try{settings=await get('/api/defaults');controls();changed()}catch{status('Нет связи',true)}
 };
 window.onresize=paint;
 get('/api/settings').then(data=>{settings=data;controls();status('Автосохранение');poll()})

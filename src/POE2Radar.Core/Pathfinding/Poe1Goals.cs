@@ -3,7 +3,16 @@ using XY = System.Numerics.Vector2;
 
 namespace POE2Radar.Core.Pathfinding;
 
-public sealed record GoalRule(string Zone, bool Tile, string Pattern, string Label, bool Exact = true);
+public sealed record GoalRule(string Zone, bool Tile, string Pattern, string Label, bool Exact = true,
+    bool FileNameOnly = false, string Kind = "custom")
+{
+    public bool Matches(string path)
+    {
+        if (Exact) return path.Equals(Pattern, StringComparison.OrdinalIgnoreCase);
+        var text = FileNameOnly ? path.AsSpan(path.LastIndexOf('/') + 1) : path.AsSpan();
+        return text.Contains(Pattern, StringComparison.OrdinalIgnoreCase);
+    }
+}
 public sealed record GoalRoute(string Label, string Kind, string Source, int X, int Y, string Status,
     float Distance, PathCell[] Points, string Path, string? NearbyTile);
 
@@ -25,8 +34,8 @@ public sealed class Poe1Goals
         if (path.Contains("Waypoint", ic) || path.Contains("Portal", ic)) return null;
         if (Poe1ExitRouter.IsExit(path) || tile && (path.Contains("/Exit", ic) ||
             path.Contains("_exit", ic) || path.Contains("/Entrance", ic))) return "exit";
-        if ((tile || path.StartsWith("Metadata/Monsters/", ic)) &&
-            (path.Contains("Boss", ic) || tile && path.Contains("Arena", ic))) return "boss";
+        // Tile boss matching belongs to the editable catalog. Removing a rule must stick.
+        if (!tile && path.StartsWith("Metadata/Monsters/", ic) && path.Contains("Boss", ic)) return "boss";
         return null;
     }
 
@@ -48,16 +57,14 @@ public sealed class Poe1Goals
         foreach (var dot in frame.Objects)
             if (dot.Grid is { } p && Inside(p) && Poe1ExitRouter.IsExit(dot.Path))
                 knownExits[Cell(p)] = dot;
-        var active = rules.Where(r => r.Zone == frame.Code || r.Zone == "*")
-            .OrderBy(r => r.Zone == "*").ThenByDescending(r => r.Exact).ToArray();
+        var active = rules.Where(r => r.Zone.Equals(frame.Code, StringComparison.OrdinalIgnoreCase) || r.Zone == "*")
+            .OrderBy(r => r.Zone == "*").ThenByDescending(r => r.Exact).ThenByDescending(r => r.Pattern.Length).ToArray();
         var targets = new List<Target>();
         void Consider(Poe1Live.Dot dot, bool tile)
         {
             if (dot.Grid is not { } p || !Inside(p)) return;
-            var rule = active.FirstOrDefault(r => r.Tile == tile && (r.Exact
-                ? dot.Path.Equals(r.Pattern, StringComparison.OrdinalIgnoreCase)
-                : dot.Path.Contains(r.Pattern, StringComparison.OrdinalIgnoreCase)));
-            string? kind = rule != null ? "custom" : Guess(dot.Path, tile);
+            var rule = active.FirstOrDefault(r => r.Tile == tile && r.Matches(dot.Path));
+            string? kind = rule?.Kind ?? Guess(dot.Path, tile);
             if (kind == null || kind == "exit" && !allExits || kind == "boss" && !bosses) return;
             var cell = Cell(p);
             string label = rule?.Label ?? (kind == "exit" ? "Выход" : "Босс") + (tile ? " ?" : "");

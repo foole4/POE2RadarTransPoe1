@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "global": [
+    {
+      "source": "tile",
+      "match": "name",
+      "pattern": "waypoint",
+      "label": "Путевая точка",
+      "kind": "custom"
+    },
+    {
+      "source": "tile",
+      "match": "name",
+      "pattern": "boss",
+      "label": "Босс",
+      "kind": "boss"
+    }
+  ],
+  "zones": {}
+}
