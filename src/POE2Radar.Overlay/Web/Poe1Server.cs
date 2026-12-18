@@ -31,14 +31,14 @@ public sealed class Poe1Server : IDisposable
     public Poe1Settings Settings => settings;
     public string Url => origin + "/";
 
-    public Poe1Server(string directory, int port = 7777)
+    public Poe1Server(string directory, int port = 7777, string? catalogDirectory = null)
     {
         file = Path.Combine(directory, "poe1.json");
-        try { catalog = new(directory, file); }
+        try { catalog = new(catalogDirectory ?? directory, file); }
         catch (JsonException e)
         {
-            throw new InvalidDataException($"Invalid PoE1 catalog or legacy settings in {directory}. " +
-                "Check Poe1Landmarks.json and poe1.json. Files were not overwritten.", e);
+            throw new InvalidDataException($"Invalid legacy settings in {directory}. " +
+                "Check poe1.json. Files were not overwritten.", e);
         }
         origin = $"http://localhost:{port}";
         listener.Prefixes.Add(Url);

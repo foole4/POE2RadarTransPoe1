@@ -59,8 +59,13 @@ internal static class Poe1Radar
             Report($"PID {client.Id} started {client.StartTime:O} module 0x{game.MainModuleBase:X} size 0x{game.MainModuleSize:X}");
             if (game.MainModuleSize < Poe1Live.Slot + 8) throw new InvalidOperationException("Unsupported Steam build.");
             var live = new Poe1Live(new MemoryReader(game).TryReadBytes, game.MainModuleBase);
+            var root = new DirectoryInfo(AppContext.BaseDirectory);
+            while (root != null && !File.Exists(Path.Combine(root.FullName, "run-poe1.bat")))
+                root = root.Parent;
+            string catalogDirectory = root?.FullName ?? Environment.CurrentDirectory;
+            Report($"Catalog: {Path.Combine(catalogDirectory, "Poe1Landmarks.json")}");
             using var site = new Poe1Server(Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PoE1Radar"));
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PoE1Radar"), catalogDirectory: catalogDirectory);
             site.Start();
             Report($"Dashboard: {site.Url} | Tab: map | F8: resync");
             if (!args.Contains("--no-browser"))

@@ -61,17 +61,35 @@ internal sealed class Poe1CatalogStore
         file = Path.Combine(directory, "Poe1Landmarks.json");
         if (File.Exists(file))
         {
-            var bytes = File.ReadAllBytes(file);
-            Data = JsonSerializer.Deserialize<Poe1Catalog>(File.ReadAllText(file), Format) ?? throw new JsonException(file);
-            Rules = Data.Compile();
-            Revision = Hash(bytes);
+            var json = File.ReadAllText(file);
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                // Clearing the file explicitly removes all rules. Keep the previous .bak.
+                Save(new(1, [], new()), true, null);
+                return;
+            }
+            try
+            {
+                Data = JsonSerializer.Deserialize<Poe1Catalog>(json, Format) ?? throw new JsonException(file);
+                Rules = Data.Compile();
+                Revision = Hash(File.ReadAllBytes(file));
+            }
+            catch (JsonException e)
+            {
+                var backup = file + "." + Guid.NewGuid().ToString("N") + ".invalid";
+                Save(new(1, [], new()), true, backup);
+                Console.Error.WriteLine($"Invalid catalog saved to {backup}. Starting with no rules. {e.Message}");
+            }
             return;
         }
-        using var stream = typeof(Poe1CatalogStore).Assembly.GetManifestResourceStream("Poe1Landmarks.json")!;
-        var seed = JsonSerializer.Deserialize<Poe1Catalog>(stream, Format)!;
-        if (File.Exists(settingsFile))
+        var seed = new Poe1Catalog(1, [
+            new("tile", "name", "waypoint", "Путевая точка"),
+            new("tile", "name", "boss", "Босс", "boss")
+        ], new());
+        var settings = File.Exists(settingsFile) ? File.ReadAllText(settingsFile) : null;
+        if (!string.IsNullOrWhiteSpace(settings))
         {
-            using var old = JsonDocument.Parse(File.ReadAllText(settingsFile));
+            using var old = JsonDocument.Parse(settings);
             if (old.RootElement.TryGetProperty("goals", out var goals))
             {
                 var legacy = goals.Deserialize<GoalRule[]>(JsonSerializerOptions.Web) ?? [];
@@ -86,7 +104,7 @@ internal sealed class Poe1CatalogStore
             }
         }
         Directory.CreateDirectory(directory);
-        Save(seed, false);
+        Save(seed, false, null);
     }
 
     static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
@@ -94,11 +112,11 @@ internal sealed class Poe1CatalogStore
     public bool Replace(string? revision, Poe1Catalog next)
     {
         if (revision != Revision || !File.Exists(file) || Hash(File.ReadAllBytes(file)) != Revision) return false;
-        Save(next, true);
+        Save(next, true, file + ".bak");
         return true;
     }
 
-    void Save(Poe1Catalog next, bool replace)
+    void Save(Poe1Catalog next, bool replace, string? backup)
     {
         var compiled = next.Compile();
         var bytes = JsonSerializer.SerializeToUtf8Bytes(next, Format);
@@ -106,7 +124,7 @@ internal sealed class Poe1CatalogStore
         try
         {
             File.WriteAllBytes(temp, bytes);
-            if (replace) File.Replace(temp, file, file + ".bak");
+            if (replace) File.Replace(temp, file, backup);
             else File.Move(temp, file);
         }
         finally { File.Delete(temp); }
