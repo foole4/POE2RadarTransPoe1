@@ -28,6 +28,7 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
         public Pathfinding.ExitRoute? Route { get; init; }
     }
 
+    readonly Dictionary<uint,nint> entityIds = [];
     readonly Dictionary<nint,string> entityPaths = [];
     (nint Area, nint Player, string Code) zone;
     string areaName = "";
@@ -131,6 +132,7 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
             zone = (area, player, code);
             generation++;
             entityPaths.Clear();
+            entityIds.Clear();
             ResetLabels();
             // The name following the code may be absent or localized on a different build.
             var label = Text(Ptr(Ptr(area + Info) + 8), 96);
@@ -181,7 +183,8 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
         {
             nextObjects = now + 250;
             entityPaths.Clear();
-            var entities = Walk(area + treeOffset, player);
+            entityIds.Clear();
+            var entities = Walk(area + treeOffset, player, entityIds);
             objects = [];
             if (entities == null) treeOffset = 0;
             else
@@ -229,7 +232,7 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
         return 0;
     }
 
-    HashSet<nint>? Walk(nint address, nint player)
+    HashSet<nint>? Walk(nint address, nint player, Dictionary<uint,nint>? ids = null)
     {
         var head = Ptr(address);
         long size = Value<long>(address + 8);
@@ -246,7 +249,10 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
                 read(node, row) != row.Length || row[0x19] != 0) return null;
             pending.Push((nint)BitConverter.ToInt64(row));
             pending.Push((nint)BitConverter.ToInt64(row[16..]));
-            entities.Add((nint)BitConverter.ToInt64(row[40..]));
+            var entity = (nint)BitConverter.ToInt64(row[40..]);
+            entities.Add(entity);
+            uint id = BitConverter.ToUInt32(row[32..]);
+            if (ids != null && id != 0 && !ids.TryAdd(id,entity)) ids[id] = 0;
         }
         return seen.Count == size && entities.Contains(player) ? entities : null;
     }

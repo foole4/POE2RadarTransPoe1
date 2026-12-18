@@ -23,7 +23,7 @@ internal sealed class Poe1LabelInput
     Label[] last = [];
     uint? generation;
     bool lootDown, signDown;
-    long next, expires;
+    long next, expires, lastClick;
     public string Status { get; private set; } = "Ожидание";
     static bool Down(int key) => OverlayNative.GetAsyncKeyState(key) < 0;
     static int X(Label l) => (int)Math.Round(l.X+l.Width/2);
@@ -45,6 +45,8 @@ internal sealed class Poe1LabelInput
             queue.Clear(); generation=zone; last=[];
             return;
         }
+        bool Allowed(Label l) => (l.Source is "UI" or "UI-ID") || (settings.Ocr && settings.OcrClicks &&
+            l.Confirmed && l.Captured>lastClick && now-l.Captured is >= 0 and <= 450);
         bool Inside(Label l) => l.X>=0 && l.Y>=0 && l.X+l.Width<=width && l.Y+l.Height<=height;
         if (startLoot || startSign)
         {
@@ -54,10 +56,12 @@ internal sealed class Poe1LabelInput
             else if (!(startLoot ? settings.Loot : settings.Signs).Visible) Status="Включите рамки выбранной группы";
             else if (OverlayNative.GetCursorPos(out var cursor))
             {
-                var batch = labels.Where(l=>l.Loot==startLoot && Inside(l) && last.Any(p=>Stable(l,p)))
+                var batch = labels.Where(l=>l.Loot==startLoot && Allowed(l) && Inside(l) && last.Any(p=>Stable(l,p)))
                     .DistinctBy(l=>l.Entity).OrderBy(l=>Math.Pow(left+X(l)-cursor.X,2)+Math.Pow(top+Y(l)-cursor.Y,2));
                 foreach (var l in batch.Take(startLoot ? labels.Length : 1)) queue.Enqueue((l.Entity,l.Element,l.Loot));
-                Status=queue.Count==0?"Нет устойчивых видимых рамок":$"В очереди {queue.Count}";
+                Status=queue.Count>0 ? $"В очереди {queue.Count}" :
+                    !settings.OcrClicks && labels.Any(l=>l.Source=="OCR" && l.Loot==startLoot)
+                    ? "Клики OCR выключены" : "Нет устойчивых видимых рамок";
                 next=now; expires=now+2000+queue.Count*600L;
             }
         }
@@ -72,7 +76,8 @@ internal sealed class Poe1LabelInput
             {
                 queue.Dequeue(); Status="Надпись исчезла или скрыта"; continue;
             }
-            if (!previous.Any(p=>Stable(live,p))) return;
+            if (live.Source=="OCR" && !settings.OcrClicks) { queue.Clear(); Status="Клики OCR выключены"; return; }
+            if (!Allowed(live) || !previous.Any(p=>Stable(live,p))) return;
             int x=left+X(live), y=top+Y(live);
             queue.Dequeue();
             if (GetForegroundWindow()!=hwnd || !SetCursorPos(x,y) || !OverlayNative.GetCursorPos(out var at) ||
@@ -81,7 +86,7 @@ internal sealed class Poe1LabelInput
             {
                 queue.Clear(); Status="Ввод прерван"; return;
             }
-            next=now+450;
+            lastClick=now; next=now+450;
             Status=$"Клик {X(live)} / {Y(live)} · осталось {queue.Count}";
             break;
         }

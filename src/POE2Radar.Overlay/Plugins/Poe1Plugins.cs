@@ -27,11 +27,18 @@ internal sealed class Poe1Plugins
 {
     readonly IPoe1Plugin[] modules = [new LabelPlugin("signs",false),new LabelPlugin("loot",true)];
     public Poe1Live.ScreenLabel[] Labels { get; private set; } = [];
+#if POE1_OCR
+    readonly Poe1TextReader reader = new();
+#endif
     uint? generation;
     string previousStatus = "";
     public string Status { get; private set; } = "";
-    public void Update(Poe1Live live, long now, uint? zone, bool active, int width, int height, Poe1PluginOptions options)
+    public void Update(Poe1Live live, long now, Poe1Live.Frame? frame, nint hwnd, bool active, int width, int height, Poe1PluginOptions options)
     {
+        var zone = frame?.Generation;
+#if POE1_OCR
+        if (!options.Ocr || !active || !modules.Any(m=>m.Enabled(options))) reader.Reset();
+#endif
         if (generation != zone || zone == null || !modules.Any(m => m.Enabled(options)))
         {
             generation = zone;
@@ -45,7 +52,20 @@ internal sealed class Poe1Plugins
             return;
         }
         Labels = live.ReadLabels(now, width, height);
-        Status = previousStatus = live.LabelStatus;
+        var detail = live.LabelStatus;
+        if (options.Ocr && frame != null)
+        {
+#if POE1_OCR
+            var optical = reader.Update(hwnd, frame, width, height);
+            // Prefer native rectangles. Never click a second copy of the same group.
+            bool haveLoot = Labels.Any(l=>l.Loot), haveSigns = Labels.Any(l=>!l.Loot);
+            Labels = [..Labels, ..optical.Where(l=>l.Loot ? !haveLoot : !haveSigns)];
+            detail += " · " + reader.Status;
+#else
+            detail += " · Сборка без Windows OCR. Запустите run-poe1.bat и проверьте вывод сборки.";
+#endif
+        }
+        Status = previousStatus = detail;
     }
 
     public void Draw(Poe1PluginOptions options, Action<Poe1Live.ScreenLabel,string,int> outline)

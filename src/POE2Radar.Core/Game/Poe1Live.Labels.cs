@@ -9,12 +9,15 @@ public sealed partial class Poe1Live
         [System.Text.Json.Serialization.JsonIgnore] public long Entity { get; init; }
         [System.Text.Json.Serialization.JsonIgnore] public long Element { get; init; }
         public string? Text { get; init; }
+        public string Source { get; init; } = "UI";
+        public bool Confirmed { get; init; } = true;
+        [System.Text.Json.Serialization.JsonIgnore] public long Captured { get; init; }
     }
     public string LabelStatus { get; private set; } = "Ожидание";
     long nextLabels;
     // Candidate PoE1 layouts. Accept a list only after matching a label node
     // to a known entity in the current zone and checking its UI self pointer.
-    readonly record struct LabelList(int Ui, int Root, int Head, int Element, int Entity);
+    readonly record struct LabelList(int Ui, int Root, int Head, int Element, int Entity, bool Vector = false);
     string labelSearch = "";
     LabelList? labelList;
     void ResetLabels() { labelList = null; nextLabels = 0; labelSearch = ""; }
@@ -53,9 +56,29 @@ public sealed partial class Poe1Live
         return 0;
     }
 
+    // VisibleItemLabel: UI element and a numeric entity id in a 32-byte row.
+    // Validate against the area tree, element self-pointer and entity metadata.
+    bool VisibleRow(nint node, out nint owner, out nint element)
+    {
+        owner = element = 0;
+        var id = Value<uint>(node+28);
+        if (!entityIds.TryGetValue(id,out owner) || !entityPaths.ContainsKey(owner)) return false;
+        element = Ptr(node);
+        return element != 0 && (Ptr(element+8)==element || Ptr(element+0x28)==element);
+    }
+
+    int VectorLength(nint state, LabelList list, nint first)
+    {
+        var end = Head(state,list with { Head = list.Head+8 });
+        long bytes = end-first;
+        return first!=0 && bytes is >=32 and <=131072 && bytes%32==0 ? (int)(bytes/32) : 0;
+    }
+
     LabelList? FindLabels(nint state)
     {
-        int tables = 0, rootsRead = 0, lists = 0, matches = 0;
+        int tables = 0, rootsRead = 0, lists = 0, matches = 0, vectors = 0;
+        int vectorBudget = 1400;
+        LabelList? visible = null;
         Span<byte> roots = stackalloc byte[0xC00];
         Span<byte> fields = stackalloc byte[0x380];
         Span<byte> row = stackalloc byte[48];
@@ -83,9 +106,25 @@ public sealed partial class Poe1Live
                 for (int i = 0; i <= fieldBytes - 16; i += 8)
                 {
                     long count = BitConverter.ToInt64(fields[(i+8)..]);
-                    if (count is < 1 or > 4096) continue;
+
                     var head = (nint)BitConverter.ToInt64(fields[i..]);
                     if (head < 0x10000 || head >= 0x7FFFFFFFFFFF || (head & 7) != 0) continue;
+                    long bytes = count - head;
+                    if (visible == null && bytes is >=32 and <=131072 && bytes%32==0 &&
+                        i+24<=fieldBytes && BitConverter.ToInt64(fields[(i+16)..])>=count &&
+                        (Ptr(root+8)==root || Ptr(root+0x28)==root))
+                    {
+                        vectors++;
+                        for (int k=0; k<Math.Min(32L,bytes/32) && vectorBudget>0; k++)
+                        {
+                            vectorBudget--;
+                            if (!VisibleRow(head+32*k,out var owner,out _) ||
+                                !entityPaths[owner].Contains("WorldItem",StringComparison.OrdinalIgnoreCase)) continue;
+                            visible=new(ui,r+start,i+0x180,0,28,true);
+                            break;
+                        }
+                    }
+                    if (count is < 1 or > 4096) continue;
                     var node = Ptr(head);
                     if (node == 0 || node == head || Ptr(node+8) != head) continue;
                     lists++;
@@ -111,8 +150,8 @@ public sealed partial class Poe1Live
                 }
             }
         }
-        labelSearch = $"таблиц {tables} · узлов {rootsRead} · списков {lists} · совпадений объектов {matches}";
-        return null;
+        labelSearch = $"таблиц {tables} · узлов {rootsRead} · списков {lists} · векторов {vectors} · совпадений объектов {matches}";
+        return visible;
     }
 
     public ScreenLabel[] ReadLabels(long now, int width, int height)
@@ -138,12 +177,22 @@ public sealed partial class Poe1Live
         var seen = new HashSet<nint>();
         var result = new List<ScreenLabel>();
         int linked = 0;
-        for (var node = Ptr(head); node != 0 && node != head && seen.Count < 1024 && seen.Add(node); node = Ptr(node))
+        int total = list.Vector ? VectorLength(state,list,head) : 1024;
+        var node = list.Vector ? head : Ptr(head);
+        for (int index = 0; index < total && node!=0 && (list.Vector || node!=head) && seen.Add(node);
+            index++, node = list.Vector ? node+32 : Ptr(node))
         {
-            var entity = Ptr(node + list.Entity);
-            if (!entityPaths.TryGetValue(entity, out string? path)) continue;
-            var element = Ptr(node + list.Element);
-            if (element == 0) continue;
+            nint entity,element;
+            if (list.Vector)
+            {
+                if (!VisibleRow(node,out entity,out element)) continue;
+            }
+            else
+            {
+                entity=Ptr(node+list.Entity);
+                element=Ptr(node+list.Element);
+            }
+            if (element==0 || !entityPaths.TryGetValue(entity,out string? path)) continue;
             linked++;
             XY pos, size;
             if (Ptr(element+8) == element)
@@ -153,14 +202,15 @@ public sealed partial class Poe1Live
             else if (!TryBox(element, width, height, 0x148, out pos, out size) &&
                      !TryBox(element, width, height, 0x140, out pos, out size)) continue;
             if (Metadata(entity) != path || Ptr(node+list.Element) != element) continue;
+            if (list.Vector && (!VisibleRow(node,out var current,out _) || current!=entity)) continue;
             bool loot = path.Contains("WorldItem", StringComparison.OrdinalIgnoreCase);
             result.Add(new(path, loot, pos.X, pos.Y, size.X, size.Y)
             {
-                Entity = entity, Element = element, Text = LabelText(element)
+                Entity = entity, Element = element, Text = LabelText(element), Source = list.Vector ? "UI-ID" : "UI"
             });
         }
         if (head == 0 || (linked == 0 && now >= nextLabels)) labelList = null;
-        LabelStatus = $"UI {(list.Ui < 0 ? "state" : $"+{list.Ui:X}")}/{list.Root:X}/{list.Head:X} · пара {list.Element:X}/{list.Entity:X} · записей {seen.Count} · связанных {linked} · видимых {result.Count}";
+        LabelStatus = $"{(list.Vector ? "UI-ID" : "UI")} {(list.Ui < 0 ? "state" : $"+{list.Ui:X}")}/{list.Root:X}/{list.Head:X} · пара {list.Element:X}/{list.Entity:X} · записей {seen.Count} · связанных {linked} · видимых {result.Count}";
         return ReadArea() == zone.Area && Head(state,list) == head ? result.ToArray() : [];
     }
 
