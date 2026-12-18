@@ -200,7 +200,8 @@ function describePick(){
  out.textContent='ПКМ #'+point.seq+' · X '+point.x+' Y '+point.y+' · '+(hit?
   'Кандидат '+hit.address+' · '+hit.source:!sizeOK?'Изменился размер окна':boxes?
   'Нет совпадений под курсором · рамок UI '+boxes:'Рамки UI не найдены')+
-  (picked.clickUi?' · Совпадений текста '+(picked.clickUi.textMatches?.length||0):'')+
+  (picked.clickUi?.targets?.length===0?' · Поиск текста пропущен — нет известных названий':
+   picked.clickUi?' · Совпадений текста '+(picked.clickUi.textMatches?.length||0):'')+
   (comparison?.comparable?' · Изменений между кликами '+comparison.total:'')
 }
 function inspectBranch(){
@@ -217,6 +218,9 @@ function inspectBranch(){
    }
    if(picked.clickUi){
      const ui=picked.clickUi, matches=ui.textMatches||[]
+     add(b,'small',ui.targets?.length?'Ищем «'+ui.targets.join('», «')+'»'+
+       (ui.stringsRead!=null?' · Прочитано строк '+ui.stringsRead:'')+
+       (ui.textBudgetExhausted?' · Достигнут лимит поиска':''):'Нет названий для проверки текста')
      item(b,'Click/Text','Текст без проверки видимости ['+matches.length+']',matches,c=>fields(c,'Click/Text',matches))
      item(b,'Click/Frozen','Снимок при ПКМ · '+new Date(picked.utc).toLocaleTimeString(),{targets:ui.targets,limit:ui.textBudgetExhausted},c=>{
        fields(c,'Click/Frozen',{ui,entities:picked.clickEntities,labels:picked.clickLabels})

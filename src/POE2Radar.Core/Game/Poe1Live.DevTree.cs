@@ -160,11 +160,12 @@ public sealed partial class Poe1Live
                 targets.Add("Waypoint");
                 targets.Add("Путевая точка");
             }
-            if ((o.Item?.BaseName ?? o.Item?.ReferenceName) is { Length: >= 3 } name) targets.Add(name);
+            if (o.Item?.BaseName is { Length: >= 3 } name) targets.Add(name);
+            if (o.Item?.ReferenceName is { Length: >= 3 } reference) targets.Add(reference);
         }
         var textMatches = new List<object>();
         Span<byte> buffer = stackalloc byte[0x440];
-        int textBudget = 4096;
+        int textBudget = 4096, stringsRead = 0;
         var layouts = new List<object>();
         Span<byte> firstChildData = stackalloc byte[0x200];
         int vectorBudget = 2048;
@@ -195,6 +196,7 @@ public sealed partial class Poe1Live
                         textBudget--;
                         var text = Text(ptr,(int)length);
                         if (text.Length != length) continue;
+                        stringsRead++;
                         var match = text.Split('\n').Select(line => line.Trim()).FirstOrDefault(targets.Contains);
                         if (match == null) continue;
                         textMatches.Add(new { address = Hex(p), path = table.Path + "+" + Hex(i),
@@ -288,6 +290,6 @@ public sealed partial class Poe1Live
                 localWidth = Number(size), localHeight = Number(size+4), box, texts, links
             });
         }
-        return new { nodes, layouts, textMatches, targets, textBudgetExhausted = textBudget == 0, truncated, candidates = seen.Count, directoryProbes = probes.Count, directories = tables.Count };
+        return new { nodes, layouts, textMatches, targets, stringsRead, textBudgetExhausted = textBudget == 0, truncated, candidates = seen.Count, directoryProbes = probes.Count, directories = tables.Count };
     }
 }

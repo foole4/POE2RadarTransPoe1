@@ -38,6 +38,8 @@ public sealed partial class Poe1Live
         "Metadata/Items/Jewels/JewelInt" => "Cobalt Jewel",
         "Metadata/Items/Currency/CurrencyEssenceAnger1" => "Muttering Essence of Anger",
         "Metadata/Items/Currency/GoldCoin" => "Gold",
+        "Metadata/Items/Currency/CurrencyPortal" => "Portal Scroll",
+        "Metadata/Items/Rings/Ring13" => "Two-Stone Ring",
         _ => null
     };
 
