@@ -139,6 +139,7 @@ public sealed class Poe1Server : IDisposable
                     frame?.Routes, frame?.TileStatus, tileCount = frame?.Tiles.Count,
                     x = frame?.Grid.X, y = frame?.Grid.Y, width = frame?.Map?.Width, height = frame?.Map?.Height,
                     tree = frame?.TreeOffset, gridVector = frame?.GridOffset,
+                    exits = frame?.KnownExits.Select(d => new { d.Path, x = d.Grid?.X, y = d.Grid?.Y }),
                     objects = frame?.Objects.Select(d => new
                     {
                         d.Path, category = Poe1Settings.Category(d.Path), visible = prefs.Show(d.Path),
@@ -148,7 +149,8 @@ public sealed class Poe1Server : IDisposable
                 });
                 break;
             case "/api/tiles" when frame != null && req.QueryString["id"] == $"{session}-{frame.Generation}":
-                Send(frame.Tiles.Select(d => new { d.Path, x = d.Grid?.X, y = d.Grid?.Y }));
+                Send(frame.Tiles.Select(d => new { d.Path, x = d.Grid?.X, y = d.Grid?.Y,
+                    parts = d.Parts?.Select(p => new { x = p.X, y = p.Y }) }));
                 break;
             case "/api/terrain" when frame?.Map is { } map && req.QueryString["id"] == $"{session}-{frame.Generation}":
                 var packed = new byte[(map.Walkable.Length + 7) / 8];

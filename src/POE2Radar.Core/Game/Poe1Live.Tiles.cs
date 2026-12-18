@@ -50,9 +50,12 @@ public sealed partial class Poe1Live
         {
             float x = (float)cluster.Average(t => t.tx), y = (float)cluster.Average(t => t.ty);
             var tile = cluster.MinBy(t => (t.tx-x)*(t.tx-x) + (t.ty-y)*(t.ty-y));
-            result.Add(new(path, new System.Numerics.Vector2((tile.tx + .5f)*23, (tile.ty + .5f)*23)));
+            result.Add(new(path, new System.Numerics.Vector2((tile.tx + .5f)*23, (tile.ty + .5f)*23))
+            {
+                Parts = cluster.Select(t => new System.Numerics.Vector2((t.tx + .5f)*23, (t.ty + .5f)*23)).ToArray()
+            });
         }
-        tileStatus = $"stride={stride},paths={groups.Count},clusters={result.Count}";
+        tileStatus = $"stride={stride},read={groups.Values.Sum(g => g.Count)}/{count},paths={groups.Count},clusters={result.Count}";
         return result;
     }
 }

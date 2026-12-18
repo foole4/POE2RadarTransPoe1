@@ -9,12 +9,16 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
 {
     public delegate int ReadMemory(nint address, Span<byte> buffer);
     public const int Slot = 0x46421C0, Current = 0x10, Area = 0x218, Info = 0xC0, Character = 0x980;
-    public sealed record Dot(string Path, XY? Grid);
+    public sealed record Dot(string Path, XY? Grid)
+    {
+        public XY[]? Parts { get; init; }
+    }
     public sealed record Frame(string Code, XY Grid, IReadOnlyList<Dot> Objects,
         Poe2Live.TerrainData? Map, int TreeOffset, int GridOffset, uint Generation, string Name)
     {
         public IReadOnlyList<Dot> Tiles { get; init; } = [];
         public IReadOnlyList<Pathfinding.GoalRoute> Routes { get; init; } = [];
+        public Dot[] KnownExits { get; init; } = [];
         public string TileStatus { get; init; } = "";
         public Pathfinding.ExitRoute? Route { get; init; }
     }

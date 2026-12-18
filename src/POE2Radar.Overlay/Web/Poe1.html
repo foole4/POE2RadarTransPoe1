@@ -108,7 +108,10 @@ summary{cursor:pointer;color:var(--gold);padding:10px 0}
 <label><input type="checkbox" data-key="bosses">Боссы</label>
 </div>
 <div id="targets" class="key"></div>
-<p class="hint">Нажмите «Выход ?», чтобы подставить тайл в форму. Знак «?» означает предположение по имени файла. У загруженного перехода можно выбрать «Тайл рядом» и проверить его по кольцам на карте.</p>
+<p class="hint">Нажмите «Выход ?», чтобы подставить тайл в форму. Знак «?» означает предположение по имени файла. Фиолетовый маркер может обозначать также портал или путевую точку.</p>
+<details><summary id="exitSummary">Тайлы у выходов</summary>
+<p class="hint">Для каждого выхода показано до пяти ближайших разных путей. Расстояния отсчитываются от выхода. Близость не гарантирует связь с дверью. Кнопка «В справочник» заполнит форму для текущей зоны. Проверьте белые кольца и нажмите «Добавить».</p>
+<div id="exitChoices"></div></details>
 <div class="toolbar modes"><h2>Справочник целей</h2><small id="bookStatus" role="status">Загрузка…</small>
 <button class="right" id="downloadBook">Скачать JSON</button></div>
 <form id="ruleForm">
@@ -249,12 +252,67 @@ function chooseSource(path,tile,label){
   if(!editing)$('goalName').value=(label||path.split('/').pop().split('.')[0]).slice(0,48);
   $('goalName').focus();$('goalName').select();catalog();paint();
 }
+function closestPart(tile,point){
+  let best=tile,d2=Infinity;
+  for(const part of tile.parts??[tile]){
+    const d=(part.x-point.x)**2+(part.y-point.y)**2;
+    if(d<d2){best=part;d2=d}
+  }
+  return {part:best,distance:Math.sqrt(d2)};
+}
+let exitKey='';
+function exitCandidates(){
+  const exits=[...(frame.exits||[])];
+  for(const g of frame.routes||[]){
+    if(g.kind==='exit'&&g.source==='tile')exits.push({x:g.x,y:g.y,path:g.path,guess:true});
+  }
+  const key=JSON.stringify([tileKey,exits]);
+  if(exitKey===key)return;
+  exitKey=key;
+  const panel=$('exitChoices');
+  panel.replaceChildren();
+  $('exitSummary').textContent='Тайлы у выходов · '+exits.length;
+  if(!exits.length){panel.textContent='В этой зоне пока нет известных переходов.';return}
+  if(!tiles.length){panel.textContent='Таблица тайлов пока не прочитана.';return}
+  exits.sort((a,b)=>Math.hypot(a.x-frame.x,a.y-frame.y)-Math.hypot(b.x-frame.x,b.y-frame.y));
+  for(const exit of exits){
+    const group=document.createElement('details'),title=document.createElement('summary');
+    title.textContent=(exit.guess?'Выход ? · по имени тайла':'Переход · объект')+
+      ' · '+exit.x.toFixed(1)+' / '+exit.y.toFixed(1)+' · '+exit.path.split('/').pop();
+    title.title=exit.path;
+    group.append(title);
+    const byPath=new Map();
+    for(const t of tiles){
+      const near=closestPart(t,exit),old=byPath.get(t.path);
+      if(!old||near.distance<old.distance)
+        byPath.set(t.path,{...near,t,n:(old?.n||0)+1});
+      else old.n++;
+    }
+    const sorted=[...byPath.values()].sort((a,b)=>a.distance-b.distance);
+    for(const {t,part,distance,n} of sorted.slice(0,5)){
+      const row=document.createElement('div'),btn=document.createElement('button'),
+        info=document.createElement('small'),name=document.createElement('code');
+      row.className='rule';
+      btn.type='button';btn.textContent='В справочник';
+      btn.onclick=()=>{
+        if(saving)return;
+        if(editing&&!confirm('Отменить редактирование и добавить новую цель?'))return;
+        clearForm();chooseSource(t.path,true,'Выход');
+      };
+      info.textContent=distance.toFixed(1)+' кл. до части '+part.x+' / '+part.y+
+        ' · до центра группы '+Math.hypot(t.x-exit.x,t.y-exit.y).toFixed(1)+' кл. · мест '+n;
+      name.textContent=t.path;
+      row.append(btn,info,name);group.append(row);
+    }
+    panel.append(group);
+  }
+}
 function catalog(){
   const tile=$('source').value==='tile', counts=new Map(), nearest=new Map();
   for(const o of (tile?tiles:frame?.objects||[])){
     if(o.x==null)continue;
     counts.set(o.path,(counts.get(o.path)||0)+1);
-    const distance=Math.round(Math.hypot(o.x-frame.x,o.y-frame.y));
+    const distance=Math.round(tile?closestPart(o,frame).distance:Math.hypot(o.x-frame.x,o.y-frame.y));
     nearest.set(o.path,Math.min(nearest.get(o.path)??Infinity,distance));
   }
   const term=$('pattern').value.toLowerCase().trim();
@@ -426,9 +484,17 @@ function goals(){
     }
     option(goal.path,tile,goal.label+' · '+detail+' · '+(tile?'Тайл':'Объект')+' '+goal.x+' / '+goal.y);
     if(goal.nearbyTile)option(goal.nearbyTile,true,'Тайл рядом · проверить');
+    if(tile&&goal.points.length){
+      const end=goal.points.at(-1),offset=Math.hypot(goal.x-end.x,goal.y-end.y);
+      if(offset>0){
+        const note=document.createElement('small');
+        note.textContent='Подход '+end.x+' / '+end.y+' · до центра тайла '+offset.toFixed(1)+' кл.';
+        row.append(note);
+      }
+    }
     if(goal.status==='unreachable'){
       const reason=document.createElement('small');
-      reason.textContent=tile?'Нет доступного подхода в радиусе 16 клеток.':'Нет пути к клетке объекта или двери.';
+      reason.textContent=tile?'Нет доступной клетки на сетке.':'Нет пути к клетке объекта или двери.';
       row.append(reason);
     }
     $('targets').append(row);
@@ -436,8 +502,10 @@ function goals(){
   if(frame.routes?.length===32)$('targets').append('Показаны первые 32 цели. Уточните правила.');
   if(!$('targets').childElementCount)$('targets').textContent='Нет дополнительных целей в зоне';
   $('tileStatus').textContent=frame.tileCount?'Мест на карте: '+frame.tileCount:'Фрагменты пока не прочитаны';
+  const coverage=frame.tileStatus?.match(/read=(\d+\/\d+)/);
+  if(coverage)$('tileStatus').textContent+=' · прочитано частей '+coverage[1];
   $('tileStatus').title=frame.tileStatus||'';
-  catalog();rules();
+  exitCandidates();catalog();rules();
 }
 
 function paint(){

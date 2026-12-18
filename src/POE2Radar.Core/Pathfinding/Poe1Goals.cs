@@ -24,6 +24,7 @@ public sealed class Poe1Goals
     (IReadOnlyList<Poe1Live.Dot> Tiles, IReadOnlyList<GoalRule> Rules, bool Exits, bool Bosses, string Zone)? tileKey;
     readonly Dictionary<PathCell, Poe1Live.Dot> knownExits = [];
     readonly Dictionary<(PathCell Cell, bool Tile), Field> fields = [];
+    public Poe1Live.Dot[] Exits => knownExits.Values.ToArray();
     uint generation;
     Poe2Live.TerrainData? terrain;
     const int MaxRoutes = 32;
@@ -96,7 +97,7 @@ public sealed class Poe1Goals
         {
             bool tile = t.Source == "tile";
             if (!fields.TryGetValue((t.Cell, tile), out var field))
-                fields[(t.Cell, tile)] = field = new Field(terrain, t.Cell, tile ? 16 : 1);
+                fields[(t.Cell, tile)] = field = new Field(terrain, t.Cell, tile);
             int slice = budget / remaining--;
             int used = field.Trace(Cell(frame.Grid), slice, out var points, out var distance, out var state);
             budget -= used;
@@ -127,7 +128,9 @@ public sealed class Poe1Goals
         readonly byte[][] pages;
         readonly int w;
         const int End = 9;
-        readonly Queue<(int Distance, int Cell)> approaches;
+        readonly PriorityQueue<int, long> approaches = new();
+        readonly PathCell target;
+        readonly bool tile;
 
         byte Get(int i) => pages[i >> 12]?[i & 4095] ?? 0;
         void Visit(int i, byte direction)
@@ -136,41 +139,46 @@ public sealed class Poe1Goals
             frontier.Enqueue(i);
         }
 
-        public Field(Poe2Live.TerrainData map, PathCell target, int radius)
+        public Field(Poe2Live.TerrainData map, PathCell target, bool tile)
         {
             grid = new(map);
             w = map.Width;
+            this.target = target;
+            this.tile = tile;
             pages = new byte[(map.Walkable.Length + 4095) >> 12][];
-            // A tile can straddle several disconnected rooms. Try the closest cells
-            // first, then the next component only once the previous search is exhausted.
-            var starts = new List<(int Distance, int Cell)>();
-            for (int y = -radius; y <= radius; y++)
-            for (int x = -radius; x <= radius; x++)
-            {
-                int d = x*x + y*y;
-                if (d > radius*radius || grid.Read(target.X+x, target.Y+y) == 0) continue;
-                starts.Add((d, (target.Y+y)*w + target.X+x));
-            }
-            starts.Sort();
-            if (radius == 1 && starts.Count > 0 && starts[0].Distance == 0)
-                starts.RemoveRange(1, starts.Count - 1);
-            approaches = new(starts);
+            if (tile || grid.Read(target.X, target.Y) != 0) Offer(target.X, target.Y);
+            else
+                foreach (var (dx, dy) in Steps.Take(4))
+                    if (grid.Read(target.X+dx, target.Y+dy) != 0) Offer(target.X+dx, target.Y+dy);
         }
 
-        bool StartComponent()
+        void Offer(int x, int y)
         {
-            while (approaches.TryDequeue(out var first))
+            if ((uint)x >= (uint)w || (uint)y >= (uint)grid.Height) return;
+            long dx = x - target.X, dy = y - target.Y;
+            approaches.Enqueue(y*w+x, dx*dx + dy*dy);
+        }
+
+        // Enumerate each cell once by increasing squared distance. The centre column
+        // opens rows, each row expands outwards. Blocked cells still open successors.
+        void NextApproach()
+        {
+            int cell = approaches.Dequeue();
+            int x = cell % w, y = cell / w;
+            if (tile)
             {
-                if (Get(first.Cell) != 0) continue;
-                Visit(first.Cell, End);
-                while (approaches.TryPeek(out var other) && other.Distance == first.Distance)
+                if (x == target.X)
                 {
-                    approaches.Dequeue();
-                    if (Get(other.Cell) == 0) Visit(other.Cell, End);
+                    if (y <= target.Y) Offer(x, y-1);
+                    if (y >= target.Y) Offer(x, y+1);
                 }
-                return true;
+                if (x <= target.X) Offer(x-1, y);
+                if (x >= target.X) Offer(x+1, y);
             }
-            return false;
+            if (grid.Read(x,y) != 0 && Get(cell) == 0) Visit(cell, End);
+            // A blocked object may be approached from any adjacent side.
+            if (!tile)
+                while (approaches.TryDequeue(out int side, out _)) Visit(side, End);
         }
 
         public int Trace(PathCell from, int budget, out PathCell[] path, out float length, out string status)
@@ -182,7 +190,13 @@ public sealed class Poe1Goals
             int start = from.Y*w + from.X;
             while (Get(start) == 0 && used < budget)
             {
-                if (frontier.Count == 0 && !StartComponent()) break;
+                if (frontier.Count == 0)
+                {
+                    if (approaches.Count == 0) break;
+                    NextApproach();
+                    used++;
+                    continue;
+                }
                 int u = frontier.Dequeue();
                 used++;
                 int x = u % w, y = u / w;

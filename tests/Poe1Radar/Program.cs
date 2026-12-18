@@ -204,7 +204,7 @@ var approach = nav.Update(prison,false,false,[wallRule]).Single();
 Check(approach.Status == "ready" && approach.Points[^1].X==8 && approach.Points[^1].Y==2,
     "approach wall from accessible side without crossing blocked cell");
 Check(nav.Update(prison with { Tiles = [new(wall,new XY(32.5f,2.5f))] },
-    false,false,[wallRule]).Single().Status=="unreachable", "no remote snap beyond 16 cells");
+    false,false,[wallRule]).Single().Points[^1].X==8, "nearest reachable approach beyond 16 cells");
 Check(nav.Update(prison with {Tiles=[]}, false,false,[wallRule]).Count==0,
     "absent tile does not report unreachable");
 
