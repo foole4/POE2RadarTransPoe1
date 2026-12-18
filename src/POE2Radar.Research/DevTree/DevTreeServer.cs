@@ -32,12 +32,16 @@ public sealed class DevTreeServer : IDisposable
     private readonly Poe2Live _live;          // chain resolver (resolved live per request)
     private readonly HttpListener _listener = new();
     private volatile bool _running;
+    private readonly Func<object>? _poe1Snapshot;
+    private readonly int _port;
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
-    public DevTreeServer(MemoryReader reader, nint gameStateSlot, int port)
+    public DevTreeServer(MemoryReader reader, nint gameStateSlot, int port, Func<object>? poe1Snapshot = null)
     {
         _reader = reader;
+        _port = port;
+        _poe1Snapshot = poe1Snapshot;
         _live = new Poe2Live(reader, gameStateSlot);
         _listener.Prefixes.Add($"http://localhost:{port}/");
     }
@@ -65,6 +69,20 @@ public sealed class DevTreeServer : IDisposable
     private void Handle(HttpListenerContext ctx)
     {
         var path = ctx.Request.Url?.AbsolutePath ?? "/";
+        if (_poe1Snapshot != null)
+        {
+            var req = ctx.Request;
+            ctx.Response.Headers["X-Frame-Options"] = "DENY";
+            ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            ctx.Response.Headers["Cross-Origin-Resource-Policy"] = "same-origin";
+            if (req.HttpMethod != "GET" || req.RemoteEndPoint == null || !IPAddress.IsLoopback(req.RemoteEndPoint.Address)
+                || !string.Equals(req.UserHostName,$"localhost:{_port}",StringComparison.OrdinalIgnoreCase))
+                Write(ctx,403,"{}");
+            else if (path == "/") WriteHtml(ctx,Poe1DevTree.Page);
+            else if (path == "/api/snapshot") Write(ctx,200,JsonSerializer.Serialize(_poe1Snapshot(),Json));
+            else Write(ctx,404,"{}");
+            return;
+        }
         var q = ctx.Request.QueryString;
         switch (path)
         {

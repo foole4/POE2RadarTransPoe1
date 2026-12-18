@@ -12,6 +12,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="DevTree/Poe1.html" LogicalName="Poe1DevTree.html" />
     <ProjectReference Include="..\POE2Radar.Core\POE2Radar.Core.csproj" />
   </ItemGroup>
 

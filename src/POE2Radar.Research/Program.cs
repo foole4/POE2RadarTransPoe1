@@ -12,6 +12,9 @@ using POE2Radar.Research;
 //
 // As PoE2 offsets get discovered, build this out into a per-patch sweep (see CLAUDE.md).
 
+if (HasFlag(args, "--devtree") && HasFlag(args, "--poe1"))
+    return Poe1DevTree.Run(TryGetIntArg(args, "--pid"), TryGetIntArg(args, "--port") ?? 7778);
+
 if (HasFlag(args, "--poe1-check")) return Poe1Check.Run();
 
 Console.WriteLine("POE2Radar.Research");

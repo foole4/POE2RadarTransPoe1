@@ -22,10 +22,6 @@ input[type=search]{font:inherit;border-radius:5px;border:1px solid #604f3a;paddi
 <p>Рамки видны в активном окне игры, даже когда карта и мини-оверлей скрыты. Включите игровые подписи и вернитесь в игру.</p>
 <main id="cards"></main>
 <section><h2>Проверка и управление</h2>
-<p><label><input id="ocr" type="checkbox" disabled> Windows OCR · искать текст в активном окне игры</label></p>
-<p>Распознавание выполняется локально. Кадры не сохраняются и не отправляются. Ищем совпадения с базовыми именами предметов на земле, Waypoint и именами NPC. Подписи могут не совпасть из-за языка, фильтра или размера шрифта.</p>
-<p><label><input id="ocrClicks" type="checkbox" disabled> Разрешить F6 и F7 для подтверждённых рамок OCR</label></p>
-<p>Включайте только после сверки рамок. OCR может принять текст меню за подпись. Закройте панели и чат. Для клика требуется совпадение в двух отдельных снимках.</p>
 <p><label><input id="testFrame" type="checkbox" disabled> Контрольная рамка TEST вверху игрового окна</label></p>
 <p>Рамка TEST проверяет только отрисовку. Сначала убедитесь, что цветные рамки совпадают с реальными подписями.</p>
 <label><input id="hotkeys" type="checkbox" disabled> Разрешить клики по видимым рамкам</label>
@@ -97,7 +93,7 @@ async function poll(){
     const data=await response.json();
     if(!options){
       options=data.plugins;card('signs','Переходы, NPC и прочее','The Mud Flats');card('loot','Лут','Chain Belt');
-      for(const key of ['testFrame','hotkeys','ocr','ocrClicks']){
+      for(const key of ['testFrame','hotkeys']){
         $(key).checked=options[key];$(key).disabled=false;
         $(key).onchange=()=>{options[key]=$(key).checked;save()};
       }
@@ -110,7 +106,7 @@ async function poll(){
     $('list').replaceChildren(...labels.map(l=>{
       const line=document.createElement('div');
       line.style.color=options[l.loot?'loot':'signs'].color;
-      line.textContent=l.source+(l.source==='OCR'?(l.confirmed?' ✓':' …'):'')+' · '+(l.loot?'Лут':'Объект')+' · '+(l.text||'текст не прочитан')+
+      line.textContent=l.source+' · '+(l.loot?'Лут':'Объект')+' · '+(l.text||'текст не прочитан')+
         ' · центр X '+Math.round(l.x+l.width/2)+' Y '+Math.round(l.y+l.height/2)+
         ' · '+Math.round(l.width)+' × '+Math.round(l.height)+' px · '+l.path;
       return line;

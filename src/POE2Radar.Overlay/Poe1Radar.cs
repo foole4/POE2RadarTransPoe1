@@ -112,7 +112,7 @@ internal static class Poe1Radar
                             KnownExits = goals.Exits
                         };
                     bool tracked = active && window.TrackGameWindow(hwnd);
-                    plugins.Update(live, now, frame, hwnd, tracked && frame != null, window.Width, window.Height, settings.Plugins);
+                    plugins.Update(live, now, frame?.Generation, tracked && frame != null, window.Width, window.Height, settings.Plugins);
                     input.Tick(hwnd,tracked && !toggle.Open,frame?.Generation,Environment.TickCount64,
                         window.OriginX,window.OriginY,window.Width,window.Height,plugins.Labels,settings.Plugins);
                     site.Publish(frame, live.Status, toggle.Open, plugins.Status +

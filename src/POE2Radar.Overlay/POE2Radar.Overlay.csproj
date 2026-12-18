@@ -3,8 +3,6 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
-    <TargetFramework Condition="'$(Poe1Ocr)' == 'true'">net10.0-windows10.0.19041.0</TargetFramework>
-    <DefineConstants Condition="'$(Poe1Ocr)' == 'true'">$(DefineConstants);POE1_OCR</DefineConstants>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
     <ImplicitUsings>enable</ImplicitUsings>

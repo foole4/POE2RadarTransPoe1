@@ -10,8 +10,6 @@ public sealed partial class Poe1Live
         [System.Text.Json.Serialization.JsonIgnore] public long Element { get; init; }
         public string? Text { get; init; }
         public string Source { get; init; } = "UI";
-        public bool Confirmed { get; init; } = true;
-        [System.Text.Json.Serialization.JsonIgnore] public long Captured { get; init; }
     }
     public string LabelStatus { get; private set; } = "Ожидание";
     long nextLabels;
