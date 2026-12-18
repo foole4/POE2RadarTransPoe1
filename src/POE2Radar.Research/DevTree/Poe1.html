@@ -20,104 +20,269 @@ section{background:#101920;border:1px solid #273642;border-radius:8px;height:59v
 <header><h1><b>PoE1</b> · DevTree</h1><div class="line">
 <button id="pause">Пауза</button><button id="once">Обновить</button><button id="save" disabled>Сохранить дамп</button></div></header>
 <div id="status">Подключение к игре…</div><div id="error" role="alert"></div>
-<nav id="tabs"></nav>
-<div class="line"><input type="search" id="query" placeholder="Текст, адрес, путь или компонент" aria-label="Поиск">
-<label><input type="checkbox" style="min-width:0" id="textOnly"> Только с текстом</label>
-<button id="prev">←</button><span id="count"></span><button id="next">→</button></div>
-<main><section id="rows"></section><section><div id="links"></div><pre id="detail"></pre></section></main>
-<p>Узлы UI и их рамки box — кандидаты. В «Подписях» показаны связи, найденные радаром.
-Координаты grid указаны в клетках, world — в мире, box — в пикселях клиентской области окна.</p>
-<small>Дамп содержит весь последний снимок, включая скрытые фильтром строки. Перед отправкой проверьте текст интерфейса на личные данные.</small>
+<style>
+main{grid-template-columns:minmax(0,1.8fr) minmax(0,1fr)}
+section{height:65vh}
+#tree{font:14px/1.8 Consolas,monospace}
+.branch{padding-left:16px;margin-left:6px;border-left:1px solid #314254}
+summary,.leaf{white-space:pre;cursor:pointer;width:max-content;min-width:100%;padding:1px 4px}
+summary:hover,.leaf:hover,.chosen{background:#243848}
+summary::marker{color:#dfa95b}
+.leaf{padding-left:21px;color:#abd0db}
+#tree em{color:#76dac7;font-style:normal}
+#tree small{font-size:13px}
+#tree button{padding:2px 8px;font-size:13px}
+#query{min-width:180px}#address{flex:0 1 180px;min-width:150px}
+#location{word-break:break-all;color:#efc27d}
+@media(max-width:850px){main{grid-template-columns:1fr}}
+</style>
+<nav>
+<input id="query" type="search" placeholder="Поиск по снимку и прочитанным полям">
+<button id="collapse">Свернуть всё</button>
+<input id="address" placeholder="0x… адрес" aria-label="Адрес">
+<button id="go">К адресу</button>
+<button id="load">Открыть JSON</button><input hidden id="file" type="file" accept=".json">
+<button id="live" hidden>К игре</button>
+</nav>
+<main><section id="tree"></section><section><div id="location">Выберите узел</div>
+<div id="links"></div><pre id="detail"></pre></section></main>
+<p>Раскройте InGameState → Память и выберите смещение. Стрелка у поля открывает указатель.
+В строке показаны байты, два Int32, два Float32 и найденная строка. ◆ означает изменение с прошлого чтения.</p>
+<small>Дерево UI содержит кандидатов. box — расчётная рамка в окне, grid — клетки, world — координаты мира.
+Дамп включает снимок и прочитанные участки памяти с временем чтения. Проверьте его на личные данные перед передачей.</small>
 <script>
-const $=id=>document.getElementById(id), titles={nodes:'Дерево UI',entities:'Объекты',labels:'Подписи',roots:'Адреса'}, pageSize=80
-let snap,sets,tab='nodes',selected='',page=0,paused=false,busy=false,index,changes=new Set()
-function button(parent,text,action,on=false){
- const b=document.createElement('button'); b.textContent=text;b.onclick=action;b.classList.toggle('on',on);parent.append(b);return b
+const $=id=>document.getElementById(id),tree=$('tree'),expanded=new Set(),cache=new Map(),changed=new Set()
+let snap,paused=false,offline=false,busy=false,epoch=0,chosen='',nodes,entities,active=new Set(),custom=''
+const hex=v=>'0x'+BigInt(v).toString(16).toUpperCase()
+const valid=v=>typeof v==='string'&&/^0x[0-9a-f]{1,12}$/i.test(v)&&BigInt(v)>=65536n&&BigInt(v)<0x7fffffffbfffn
+const value=v=>v===null?'null':typeof v==='object'?(Array.isArray(v)?'['+v.length+']':'{'+Object.keys(v).length+'}'):String(v)
+const text=n=>Object.values(n.texts||{}).join(' · ')
+const caption=r=>text(r)||r.displayName||r.text||r.path||''
+function add(parent,tag,title,cls=''){
+ const e=document.createElement(tag);e.className=cls;e.textContent=title;parent.append(e);return e
 }
-const key=r=>r.address||r.element||'roots'
-const text=r=>Object.values(r.texts||{}).join(' · ')||r.text||''
-const xy=(x,y)=>x==null?'—':x.toFixed(1)+' / '+y.toFixed(1)
-function openTab(t,id=''){
- tab=t;selected=id;page=0;$('query').value='';$('textOnly').checked=false
- if(id)page=Math.max(0,Math.floor(sets[t].findIndex(r=>key(r)===id)/pageSize))
- render(true)
+function action(p,title,fn){add(p,'button',title).onclick=fn}
+function select(k,obj,addr,el){
+ chosen=k;tree.querySelector('.chosen')?.classList.remove('chosen');el.classList.add('chosen')
+ $('location').textContent=k;$('detail').textContent=JSON.stringify(obj,null,2)
+ const links=$('links');links.replaceChildren()
+ if(valid(addr))action(links,'Память '+addr,()=>jump(addr))
+ if(valid(obj?.parent)&&nodes.has(obj.parent))action(links,'Родитель',()=>focusNode(obj.parent))
+ if(valid(obj?.entity)&&entities.has(obj.entity))action(links,'Объект',()=>focusNode(obj.entity))
+ if(valid(obj?.element)&&nodes.has(obj.element))action(links,'UI',()=>focusNode(obj.element))
+}
+function item(p,k,title,obj,build,addr='',note=''){
+ const wrap=build?add(p,'details',''):p
+ const line=add(wrap,build?'summary':'div',title,build?'':'leaf')
+ if(note)add(line,'em','  '+note)
+ if(k===chosen)select(k,obj,addr,line)
+ line.onclick=()=>select(k,obj,addr,line)
+ if(!build)return
+ let body
+ function sync(){
+   if(wrap.open){
+     expanded.add(k)
+     if(!body){body=add(wrap,'div','','branch');build(body)}
+   }else{expanded.delete(k);body?.remove();body=null}
+ }
+ if(expanded.has(k)){wrap.open=true;sync()}
+ wrap.ontoggle=()=>{if(wrap.isConnected)sync()}
+}
+function fields(p,k,o){
+ for(const [name,v] of Object.entries(o)){
+   const id=k+'/'+name,addr=typeof v==='string'&&valid(v)?v:v?.address
+   const title=name+'  '+value(v)+(v?.component?' '+v.component:'')+(v?.address?' '+v.address:'')
+   const build=v&&typeof v==='object'?b=>{
+     if(valid(addr))memory(b,id,addr)
+     fields(b,id,v)
+   }:valid(addr)?b=>memory(b,id,addr):null
+   item(p,id,title,v,build,addr)
+ }
+}
+const pageSize=1024
+async function readPage(addr,version){
+ const res=await fetch('/api/mem?addr='+addr+'&len='+pageSize,{headers:{'X-DevTree':'poe1'},cache:'no-store'})
+ if(!res.ok)throw Error('Ошибка чтения '+addr)
+ const page=await res.json()
+ if(epoch!==version)return
+ const old=cache.get(addr)
+ for(const r of page.rows){
+   r.i64=r.exactI64
+   const prev=old?.rows[r.off/8]
+   if(prev&&(prev.hex!==r.hex||prev.str!==r.str))changed.add(addr+'/'+r.off)
+ }
+ cache.set(addr,{...page,utc:new Date().toISOString()})
+}
+const loading=new Set()
+function memory(p,k,addr){
+ if(!valid(addr))return
+ const id=k+'/mem@'+addr
+ item(p,id,'Память '+addr,cache.get(addr)||{address:addr},b=>slots(b,id,addr,[]),addr)
+}
+function slots(p,k,addr,trail){
+ if(trail.includes(addr)){add(p,'small','↩ Цикл '+addr);return}
+ if(trail.length>=48){add(p,'small','Предел глубины. Откройте адрес отдельно.');return}
+ const page=cache.get(addr),version=epoch
+ active.add(addr)
+ if(!page){
+   if(offline||paused){add(p,'small',offline?'Участок не сохранён в файле':'На паузе. Нажмите «Обновить».');return}
+   add(p,'small','Чтение…')
+   if(!loading.has(addr)){
+     loading.add(addr)
+     readPage(addr,version).then(()=>{if(epoch===version)render()}).catch(e=>$('error').textContent=e.message).finally(()=>loading.delete(addr))
+   }
+   return
+ }
+ add(p,'small',page.len+' Б · '+new Date(page.utc).toLocaleTimeString()+(page.len?'':' · Недоступно'))
+ for(const r of page.rows){
+   const id=k+'/+'+hex(r.off),ptr=r.ptrReadable&&valid(r.ptr)?r.ptr:null
+   const fmt=x=>x==null?'—':Number(x.toPrecision(6))
+   const title=(changed.has(addr+'/'+r.off)?'◆ ':'')+'+'+hex(r.off).padEnd(6)+' '+r.hex+'  '+r.i32Lo+' / '+r.i32Hi+'  '+fmt(r.f0)+' / '+fmt(r.f1)
+   item(p,id,title,r,ptr?b=>slots(b,id+'→'+ptr,ptr,[...trail,addr]):null,ptr,
+     [ptr,r.vecCount?'vector['+r.vecCount+']':'',r.str||r.ascii].filter(Boolean).join('  '))
+ }
+ if(page.len===pageSize){
+   const next=hex(BigInt(addr)+BigInt(pageSize))
+   item(p,k+'/next','Дальше · '+next,{address:next},b=>slots(b,k+'/next',next,trail),next)
+ }
+}
+function record(p,k,r,trail=[]){
+ const addr=r.address||r.element
+ if(trail.includes(addr)){add(p,'small','↩ Цикл '+addr);return}
+ const ui=Array.isArray(r.children)
+ const title=(k.includes('/Children/')?'['+k.split('/').pop().split('@')[0]+'] ':'')+(changed.has(addr)?'◆ ':'')+(addr||'')+' '+caption(r)
+ item(p,k,title,r,b=>{
+   if(ui){
+     item(b,k+'/Children','Children ['+r.children.length+']',r.children,c=>{
+       r.children.forEach((a,i)=>{
+         const id=k+'/Children/'+i+'@'+a
+         if(nodes.has(a)&&trail.length<48)record(c,id,nodes.get(a),[...trail,addr])
+         else item(c,id,'['+i+'] '+a+' · без расшифровки',a,valid(a)?d=>slots(d,id,a,[]):null,a)
+       })
+     })
+   }
+   memory(b,k,addr)
+   fields(b,k,Object.fromEntries(Object.entries(r).filter(([name])=>name!=='children')))
+ },addr,ui?('Children '+r.children.length+(r.visibleBit?' · видим локально':'')+(r.box?' · X '+r.box.x+' Y '+r.box.y:'')):'')
+}
+function focusNode(addr){$('query').value=addr;render(true)}
+function jump(addr){
+ if(!valid(addr)){$('error').textContent='Введите адрес в формате 0x…';return}
+ custom=hex(addr);$('query').value='';expanded.add('Address/'+custom);render(true)
 }
 function render(reset=false){
  if(!snap)return
- $('tabs').replaceChildren()
- for(const t in titles)button($('tabs'),titles[t]+' · '+sets[t].length,()=>openTab(t),t===tab)
- $('textOnly').disabled=tab!=='nodes'
+ const y=tree.scrollTop,x=tree.scrollLeft
+ if(chosen){$('detail').textContent='';$('links').replaceChildren();$('location').textContent='Узел скрыт или недоступен'}
+ tree.replaceChildren();active=new Set()
+ nodes=new Map(snap.ui.nodes.map(r=>[r.address,r]));entities=new Map(snap.entities.map(r=>[r.address,r]))
  const q=$('query').value.trim().toLowerCase()
- const list=sets[tab].filter(r=>(!$('textOnly').checked||text(r))&&(!q||JSON.stringify(r).toLowerCase().includes(q)))
- page=Math.max(0,Math.min(page,Math.ceil(list.length/pageSize)-1))
- const start=page*pageSize, slice=list.slice(start,start+pageSize)
- $('prev').disabled=!page;$('next').disabled=start+pageSize>=list.length
- $('count').textContent=list.length?(start+1)+'–'+(start+slice.length)+' из '+list.length:'0'
- const rows=$('rows'), scroll=reset?0:rows.scrollTop
- rows.replaceChildren()
- if(!slice.length)rows.textContent='Нет данных для выбранного фильтра или раздела.'
- if(!selected&&slice.length)selected=key(slice[0])
- for(const r of slice){
-   const id=key(r)
-   const title=text(r)||r.displayName||r.path||'Цепочка адресов PoE1'
-   const b=button(rows,(tab==='nodes'&&changes.has(id)?'◆ ':'')+title,()=>{selected=id;render()},selected===id)
-   const line=document.createElement('small')
-   line.textContent=id+' · '+(tab==='nodes'?(r.visibleBit?'бит видимости включён':'бит выключен')+' · детей '+r.children.length+' · box '+xy(r.box?.x,r.box?.y)
-    :tab==='entities'?'сетка '+xy(r.gridX,r.gridY):tab==='labels'?'окно '+xy(r.x,r.y):snap.code)
-   b.append(line)
+ if(q){
+   const matches=o=>JSON.stringify(o).toLowerCase().includes(q)
+   for(const [name,v] of Object.entries(snap.roots))if(matches([name,v]))fields(tree,'Roots',{[name]:v})
+   for(const [name,arr] of Object.entries({UI:snap.ui.nodes,Entities:snap.entities,Labels:snap.labels,Tiles:snap.tiles||[]}))
+     arr.forEach((r,i)=>{if(matches(r))record(tree,name+'/'+i,r)})
+   for(const [addr,page] of cache)if(matches(page))memory(tree,'Search',addr)
+   if(!tree.childElementCount)add(tree,'small','Совпадений нет')
+ }else{
+   if(custom)item(tree,'Address/'+custom,'Адрес '+custom,{address:custom},b=>slots(b,'Address/'+custom,custom,[]),custom)
+   const roots=snap.roots
+   for(const [name,key] of Object.entries({InGameState:'state',GameState:'game',AreaInstance:'area',LocalPlayer:'player',AreaInfo:'info'})){
+     const a=roots[key];if(!valid(a))continue
+     item(tree,name,name+'  '+a,{address:a},b=>{
+       memory(b,name,a)
+       if(key==='state')fields(b,name,roots)
+       if(key==='player')fields(b,name,{gridX:roots.gridX,gridY:roots.gridY})
+       if(key==='area')fields(b,name,{code:snap.code,name:snap.name,treeOffset:roots.treeOffset,gridOffset:roots.gridOffset})
+     },a)
+   }
+   const layouts=snap.ui.layouts||[]
+   item(tree,'Layouts','Возможные структуры Children ['+layouts.length+']',{count:layouts.length},b=>fields(b,'Layouts',layouts))
+   const children=new Set(snap.ui.nodes.flatMap(n=>n.children))
+   const top=snap.ui.nodes.filter(n=>!children.has(n.address))
+   item(tree,'UI','UI · Children ['+nodes.size+']',{...snap.ui,nodes:nodes.size},b=>{
+     if(!nodes.size)add(b,'small','Узлы не распознаны. Доступна память InGameState.')
+     for(const r of top)record(b,'UI/'+r.address,r)
+     item(b,'UI/all','Все узлы, включая несвязанные ['+nodes.size+']',nodes.size,c=>{
+       for(const r of nodes.values())record(c,'UI/all/'+r.address,r)
+     })
+   })
+   for(const [name,arr] of Object.entries({Entities:snap.entities,Labels:snap.labels,Tiles:snap.tiles||[]})){
+     item(tree,name,name+' ['+arr.length+']',{count:arr.length},b=>arr.forEach((r,i)=>record(b,name+'/'+(r.address||r.element||i),r)))
+   }
+   item(tree,'Snapshot','Все поля снимка',snap,b=>fields(b,'Snapshot',snap))
  }
- rows.scrollTop=scroll
- const r=list.find(x=>key(x)===selected)
- $('detail').textContent=r?JSON.stringify(r,null,2):selected?'Запись отсутствует в текущей выборке.':''
- const links=$('links');links.replaceChildren()
- function jump(id,label){
-   const t=index.get(id)
-   if(t)button(links,label+' '+id,()=>openTab(t,id))
- }
- if(r){
-   jump(r.parent,'↑ Родитель');jump(r.entity,'Объект');jump(r.element,'Узел')
-   for(const id of Object.values(r.links||{}))jump(id,'Объект')
-   for(const id of r.children||[])jump(id,'↓')
-   if(tab==='entities')for(const node of sets.nodes)if(Object.values(node.links).includes(r.address))jump(node.address,'Узел')
- }
+ tree.scrollTop=reset?0:y;tree.scrollLeft=reset?0:x
 }
-function accept(data){
- const old=new Map((sets?.nodes||[]).map(r=>[r.address,r]))
- changes.clear()
- for(const n of data.ui.nodes){
-   const prev=old.get(n.address)
-   if(prev&&(prev.flags!==n.flags||JSON.stringify(prev.texts)!==JSON.stringify(n.texts)||JSON.stringify(prev.box)!==JSON.stringify(n.box)))changes.add(n.address)
- }
- if(snap?.generation!==data.generation){selected='';page=0;changes.clear()}
- snap=data;sets={nodes:data.ui.nodes,entities:data.entities,labels:data.labels,roots:[data.roots]}
- index=new Map()
- for(const t of ['nodes','entities'])for(const r of sets[t])index.set(key(r),t)
- $('status').textContent=[data.name||data.code,'PID '+data.pid,new Date(data.utc).toLocaleTimeString(),data.width+' × '+data.height,
-  data.labelStatus,'◆ изменено '+changes.size,data.ui.truncated?'Достигнут лимит обхода':''].filter(Boolean).join(' · ')
- $('save').disabled=false
- render()
+function clearTree(){
+ cache.clear();expanded.clear();changed.clear();active.clear();custom='';chosen='';$('query').value=''
+ $('detail').textContent='';$('links').replaceChildren();$('location').textContent='Выберите узел'
+ expanded.add('InGameState');expanded.add('UI')
+}
+function show(data){
+ snap=data
+ $('status').textContent=[offline?'Файл':'PoE1',data.name||data.code,'PID '+data.pid,new Date(data.utc).toLocaleTimeString(),
+ data.width+' × '+data.height,'UI '+data.ui.nodes.length,'Объекты '+data.entities.length,data.labelStatus,
+ data.ui.truncated?'Достигнут лимит обхода':''].filter(Boolean).join(' · ')
+ $('save').disabled=false;render()
 }
 async function update(force=false){
- if(busy||paused&&!force)return
+ if(busy||offline||paused&&!force)return
+ const version=epoch
  busy=true;$('once').disabled=true
  try{
    const res=await fetch('/api/snapshot',{cache:'no-store'}), data=await res.json()
-   if(paused&&!force)return
+   if(version!==epoch)return
    if(!res.ok)throw Error(data.error||res.status)
-   $('error').textContent='';accept(data)
- }catch(e){$('error').textContent=e.message+(snap?' · Показан предыдущий снимок':'')}
- finally{busy=false;$('once').disabled=false}
+   if(snap?.generation!==data.generation||snap?.roots.state!==data.roots.state||snap?.pid!==data.pid)clearTree()
+   changed.clear()
+   const old=new Map((snap?.ui.nodes||[]).map(r=>[r.address,r]))
+   for(const n of data.ui.nodes)if(old.has(n.address)&&JSON.stringify(old.get(n.address))!==JSON.stringify(n))changed.add(n.address)
+   $('error').textContent=''
+   const pages=new Set([...active].filter(a=>valid(a)))
+   // Preserve the initial state directory even if UI recognition finds nothing.
+   for(let i=0;i<3;i++)pages.add(hex(BigInt(data.roots.state)+BigInt(pageSize*i)))
+   for(const addr of pages){
+     if(version!==epoch)return
+     if(!loading.has(addr))await readPage(addr,version)
+   }
+   if(version===epoch)show(data)
+ }catch(e){if(version===epoch)$('error').textContent=e.message+(snap?' · Показан предыдущий снимок':'')}
+ finally{busy=false;$('once').disabled=offline}
 }
-$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Продолжить':'Пауза';if(!paused)update()}
+$('pause').onclick=()=>{
+ paused=!paused;epoch++;$('pause').textContent=paused?'Продолжить':'Пауза'
+ if(!paused)update()
+}
 $('once').onclick=()=>update(true)
+$('collapse').onclick=()=>{expanded.clear();render(true)}
+$('go').onclick=()=>jump($('address').value.trim())
+$('address').onkeydown=e=>{if(e.key==='Enter')$('go').click()}
+$('query').oninput=()=>render(true)
+$('load').onclick=()=>$('file').click()
+$('file').onchange=async e=>{
+ try{
+   const file=e.target.files[0];if(!file)return
+   const data=JSON.parse(await file.text())
+   if(data.schema!=='poe1-devtree/1'||!Array.isArray(data.ui?.nodes)||!Array.isArray(data.entities)||!data.roots||!Array.isArray(data.labels))throw Error('Ожидается JSON PoE1 DevTree')
+   epoch++;offline=true;clearTree()
+   for(const page of data.memory||[])if(valid(page.addr)&&Array.isArray(page.rows))cache.set(page.addr,page)
+   $('live').hidden=false;$('once').disabled=$('pause').disabled=true;$('error').textContent=''
+   show(data)
+ }catch(err){$('error').textContent=err.message}
+ finally{e.target.value=''}
+}
+$('live').onclick=()=>location.reload()
 $('save').onclick=()=>{
- const url=URL.createObjectURL(new Blob([JSON.stringify(snap,null,2)],{type:'application/json'}))
+ const data={...snap,memory:[...cache.values()]}
+ const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
  const a=document.createElement('a');a.href=url;a.download='poe1-devtree-'+snap.code+'-'+snap.utc.replace(/[^0-9]/g,'')+'.json'
  a.click();setTimeout(()=>URL.revokeObjectURL(url),30000)
 }
-$('query').oninput=$('textOnly').onchange=()=>{page=0;selected='';render(true)}
-$('prev').onclick=()=>{page--;selected='';render(true)}
-$('next').onclick=()=>{page++;selected='';render(true)}
-update();setInterval(()=>update(),2000)
+clearTree()
+if(location.protocol==='file:'){
+ offline=true;$('pause').disabled=$('once').disabled=true
+ $('status').textContent='Автономный просмотр · откройте JSON'
+}else{update();setInterval(()=>update(),2000)}
 </script>
 </html>

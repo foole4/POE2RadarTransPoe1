@@ -80,6 +80,12 @@ public sealed class DevTreeServer : IDisposable
                 Write(ctx,403,"{}");
             else if (path == "/") WriteHtml(ctx,Poe1DevTree.Page);
             else if (path == "/api/snapshot") Write(ctx,200,JsonSerializer.Serialize(_poe1Snapshot(),Json));
+            else if (path == "/api/mem" && req.Headers["X-DevTree"] == "poe1" &&
+                     TryAddr(req.QueryString["addr"], out var address) && (long)address is >= 0x10000 and < 0x7FFFFFFFBFFF)
+            {
+                int length = ParseInt(req.QueryString["len"],0x400,8,0x4000);
+                Write(ctx,200,JsonSerializer.Serialize(Slots(address,length),Json));
+            }
             else Write(ctx,404,"{}");
             return;
         }
@@ -167,7 +173,10 @@ public sealed class DevTreeServer : IDisposable
 
     // ── Slot view: a window of memory, every 8-byte slot interpreted as many types at once. ──
     private record SlotDto(int Off, string Hex, long I64, int I32Lo, int I32Hi, float? F0, float? F1,
-        string? Ptr, bool PtrReadable, string? Str, long VecCount, string? Ascii);
+        string? Ptr, bool PtrReadable, string? Str, long VecCount, string? Ascii)
+    {
+        public string ExactI64 => I64.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
     // Raw bytes reinterpreted as float are often Infinity/NaN — which System.Text.Json refuses to
     // emit. Map non-finite to null so the row still serializes (the client skips null floats).
     private static float? Finite(float f) => float.IsFinite(f) ? f : null;
@@ -418,7 +427,7 @@ public sealed class DevTreeServer : IDisposable
         return IsPrintable(s) ? "\"" + s + "\"" : null;
     }
 
-    private static bool IsPrintable(string? s) => !string.IsNullOrEmpty(s) && s.Length >= 2 && s.All(c => c is >= ' ' and < (char)0x7f);
+    private static bool IsPrintable(string? s) => !string.IsNullOrEmpty(s) && s.Length >= 2 && s.All(c => c is >= ' ' and < (char)0x7f || char.IsLetterOrDigit(c) && c <= 0x052F);
 
     private static string Hex(nint a) => $"0x{(long)a:X}";
     private static string Hex32(uint v) => $"0x{v:X8}";
