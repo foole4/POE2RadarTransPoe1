@@ -76,6 +76,7 @@ internal static class Poe1Radar
             }
             using var window = OverlayWindow.Create();
             var plugins = new Poe1Plugins();
+            var input = new Poe1LabelInput();
             using var panel = new Panel(window, args.Contains("--top-down"), plugins);
             using var stop = new CancellationTokenSource();
             ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; stop.Cancel(); };
@@ -112,7 +113,10 @@ internal static class Poe1Radar
                         };
                     bool tracked = active && window.TrackGameWindow(hwnd);
                     plugins.Update(live, now, frame?.Generation, tracked && frame != null, window.Width, window.Height, settings.Plugins);
-                    site.Publish(frame, live.Status, toggle.Open, plugins.Status, plugins.Labels);
+                    input.Tick(hwnd,tracked && !toggle.Open,frame?.Generation,Environment.TickCount64,
+                        window.OriginX,window.OriginY,window.Width,window.Height,plugins.Labels,settings.Plugins);
+                    site.Publish(frame, live.Status, toggle.Open, plugins.Status +
+                        (settings.Plugins.Hotkeys ? " · " + input.Status : ""), plugins.Labels);
                     if (!tracked)
                     {
                         if (visible) panel.Draw(null, null, site.Settings, false);
@@ -184,6 +188,13 @@ internal static class Poe1Radar
                     Label(f?.Name ?? "PoE 1   /   Steam", 55, Mint);
                     if (f == null) Label(status, 77, Gold);
                     else DrawMap(f, settings, full: false);
+                }
+                if (status != null && settings.Plugins.TestFrame)
+                {
+                    float x = window.Width/2f - 100;
+                    brush.Color = Mint;
+                    rt.DrawRectangle(new Vortice.RawRectF(x,60,x+200,96),brush,3);
+                    rt.DrawText("TEST  /  PoE 1 Overlay",font,new Rect(x+12,70,180,20),brush,DrawTextOptions.Clip);
                 }
                 if (status != null && f != null)
                     plugins.Draw(settings.Plugins, (label, color, thickness) =>

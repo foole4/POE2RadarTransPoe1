@@ -21,8 +21,13 @@ input[type=search]{font:inherit;border-radius:5px;border:1px solid #604f3a;paddi
 <h1>Плагины · Надписи</h1>
 <p>Рамки видны в активном окне игры, даже когда карта и мини-оверлей скрыты. Включите игровые подписи и вернитесь в игру.</p>
 <main id="cards"></main>
+<section><h2>Проверка и управление</h2>
+<p><label><input id="testFrame" type="checkbox" disabled> Контрольная рамка TEST вверху игрового окна</label></p>
+<p>Рамка TEST проверяет только отрисовку. Сначала убедитесь, что цветные рамки совпадают с реальными подписями.</p>
+<label><input id="hotkeys" type="checkbox" disabled> Разрешить клики по видимым рамкам</label>
+<p>F6 — по одному клику на каждую видимую подпись лута. F7 — один клик по ближайшей к курсору подписи объекта. Повторное нажатие или Esc останавливает очередь. Работает при закрытой карте и включённых рамках соответствующей группы. Закройте меню и инвентарь перед нажатием.</p></section>
 <section><h2>Предметы на земле и Waypoint</h2>
-<p>Объекты зоны видны здесь независимо от рамок. Имя базы и ключ иконки могут отличаться от названия на экране.</p>
+<p>Объекты зоны видны здесь независимо от рамок. X и Y указаны в клетках карты. Справочное имя относится к типу предмета, точное имя редкого предмета зависит от его свойств.</p>
 <input type="search" id="search" placeholder="Имя, Metadata или Art/2DItems/…" aria-label="Поиск предмета">
 <small id="itemCounts"></small><div id="drops"></div></section>
 <section><h2>Экранные надписи</h2><p id="status"></p><small id="counts"></small><div id="list"></div></section>
@@ -71,6 +76,7 @@ function items(){
       const el=document.createElement(tag);el.textContent=text;line.append(el);
     }
     add('strong',o.displayName+(o.distance==null?'':' · '+o.distance.toFixed(1)+' кл.'));
+    if(o.gridX!=null)add('small','Карта · X '+o.gridX.toFixed(1)+' · Y '+o.gridY.toFixed(1));
     add('code',o.item?.metadata||o.path);
     if(o.item){
       add('code',o.item.icon||'Иконка не прочитана');
@@ -87,6 +93,10 @@ async function poll(){
     const data=await response.json();
     if(!options){
       options=data.plugins;card('signs','Переходы, NPC и прочее','The Mud Flats');card('loot','Лут','Chain Belt');
+      for(const key of ['testFrame','hotkeys']){
+        $(key).checked=options[key];$(key).disabled=false;
+        $(key).onchange=()=>{options[key]=$(key).checked;save()};
+      }
       $('save').textContent='Автосохранение';
     }
     nearby=data.nearby||[];items();
@@ -96,7 +106,9 @@ async function poll(){
     $('list').replaceChildren(...labels.map(l=>{
       const line=document.createElement('div');
       line.style.color=options[l.loot?'loot':'signs'].color;
-      line.textContent=(l.loot?'Лут':'Объект')+' · '+[l.x,l.y,l.width,l.height].map(Math.round).join(' / ')+' · '+l.path;
+      line.textContent=(l.loot?'Лут':'Объект')+' · '+(l.text||'текст не прочитан')+
+        ' · центр X '+Math.round(l.x+l.width/2)+' Y '+Math.round(l.y+l.height/2)+
+        ' · '+Math.round(l.width)+' × '+Math.round(l.height)+' px · '+l.path;
       return line;
     }));
   }catch{$('status').textContent='Нет связи с радаром'}

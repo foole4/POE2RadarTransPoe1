@@ -144,8 +144,8 @@ public sealed class Poe1Server : IDisposable
                 Send(new
                 {
                     prefs.Plugins, view.PluginStatus, view.Labels,
-                    nearby = frame?.Objects.Where(o => o.Item != null || o.Path.Contains("Waypoint",StringComparison.OrdinalIgnoreCase))
-                        .Select(o => new { o.Path, o.DisplayName, o.Item,
+                    nearby = frame?.Objects.Where(o => o.Item != null || o.Path.EndsWith("/Waypoint",StringComparison.OrdinalIgnoreCase))
+                        .Select(o => new { o.Path, o.DisplayName, o.Item, gridX = o.Grid?.X, gridY = o.Grid?.Y,
                             distance = o.Grid is { } p ? XY.Distance(frame.Grid,p) : (float?)null })
                         .OrderBy(o => o.distance ?? float.MaxValue)
                 });

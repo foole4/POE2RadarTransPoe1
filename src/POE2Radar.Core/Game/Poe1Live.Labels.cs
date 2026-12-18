@@ -4,7 +4,12 @@ namespace POE2Radar.Core.Game;
 
 public sealed partial class Poe1Live
 {
-    public sealed record ScreenLabel(string Path, bool Loot, float X, float Y, float Width, float Height);
+    public sealed record ScreenLabel(string Path, bool Loot, float X, float Y, float Width, float Height)
+    {
+        [System.Text.Json.Serialization.JsonIgnore] public long Entity { get; init; }
+        [System.Text.Json.Serialization.JsonIgnore] public long Element { get; init; }
+        public string? Text { get; init; }
+    }
     public string LabelStatus { get; private set; } = "Ожидание";
     long nextLabels;
     // Candidate PoE1 layouts. Accept a list only after matching a label node
@@ -14,30 +19,68 @@ public sealed partial class Poe1Live
     LabelList? labelList;
     void ResetLabels() { labelList = null; nextLabels = 0; labelSearch = ""; }
 
-    nint Head(nint state, LabelList list) =>
-        Ptr(Ptr(Ptr(state + list.Ui) + list.Root) + list.Head);
+    nint Head(nint state, LabelList list)
+    {
+        var table = list.Ui < 0 ? state : Ptr(state + list.Ui);
+        return Ptr(Ptr(table + list.Root) + list.Head);
+    }
+
+    // Read only text on linked UI elements. Reject invalid inline/heap strings.
+    string? LabelText(nint element)
+    {
+        foreach (int offset in new[] { 0x2F8, 0x358, 0x308, 0x388 })
+        {
+            var field = element + offset;
+            long length = Value<long>(field + 16), capacity = Value<long>(field + 24);
+            if (length is < 2 or > 160 || capacity < length || capacity > 4096) continue;
+            var text = Text(capacity < 8 ? field : Ptr(field), (int)length);
+            if (text.Length == length && text.Any(char.IsLetter) && !text.Contains('�') &&
+                !text.Contains("Metadata/") && !text.Any(c => char.IsControl(c) && c != '\n' && c != '\r'))
+                return text.Trim();
+        }
+        return null;
+    }
+
+    int ReadPrefix(nint address, Span<byte> destination)
+    {
+        int length = destination.Length;
+        while (length >= 64)
+        {
+            int count = read(address,destination[..length]);
+            if (count >= 8 && count <= length) return count;
+            length /= 2;
+        }
+        return 0;
+    }
 
     LabelList? FindLabels(nint state)
     {
         int tables = 0, rootsRead = 0, lists = 0, matches = 0;
-        Span<byte> roots = stackalloc byte[0x480];
-        Span<byte> fields = stackalloc byte[0x280];
+        Span<byte> roots = stackalloc byte[0xC00];
+        Span<byte> fields = stackalloc byte[0x380];
         Span<byte> row = stackalloc byte[48];
         var visited = new HashSet<nint>();
-        // Root and label can have different UI layouts. Confirm the actual
-        // entity and element pair before relying on a list, not the root class.
-        foreach (int ui in new[] { 0x8F0, 0x7E8, 0x8F8, 0x900, 0x8E8, 0x910, 0x908, 0x918, 0x920, 0x8E0, 0x8D8 })
+        // The UI directory may be embedded in the game state. Try its direct
+        // entries as well as pointer tables. A partial page must not reject a table.
+        var candidates = new List<int> { -1, 0x8F0, 0x7E8, 0x900, 0x918, 0x520, 0x308 };
+        for (int offset = 0x700; offset <= 0xA00; offset += 8)
+            if (!candidates.Contains(offset)) candidates.Add(offset);
+        foreach (var ui in candidates)
         {
-            var table = Ptr(state + ui);
-            if (table == 0 || read(table + 0x400, roots) != roots.Length) continue;
+            var table = ui < 0 ? state : Ptr(state + ui);
+            if (table == 0) continue;
+            int start = ui < 0 ? 0x200 : 0;
+            int available = ReadPrefix(table + start,roots);
+            if (available < 8) continue;
             tables++;
-            for (int r = 0; r < roots.Length && rootsRead < 512; r += 8)
+            for (int r = 0; r <= available-8 && rootsRead < 1536; r += 8)
             {
                 var root = (nint)BitConverter.ToInt64(roots[r..]);
                 if (root < 0x10000 || root >= 0x7FFFFFFFFFFF || !visited.Add(root)) continue;
-                if (read(root + 0x180, fields) != fields.Length) continue;
+                int fieldBytes = ReadPrefix(root + 0x180, fields);
+                if (fieldBytes < 16) continue;
                 rootsRead++;
-                for (int i = 0; i <= fields.Length - 16; i += 8)
+                for (int i = 0; i <= fieldBytes - 16; i += 8)
                 {
                     long count = BitConverter.ToInt64(fields[(i+8)..]);
                     if (count is < 1 or > 4096) continue;
@@ -60,7 +103,7 @@ public sealed partial class Poe1Live
                                 var el = (nint)BitConverter.ToInt64(row[j..]);
                                 if (el < 0x10000 || el >= 0x7FFFFFFFFFFF || entityPaths.ContainsKey(el)) continue;
                                 if (Ptr(el+0x28) == el || Ptr(el+8) == el)
-                                    return new(ui, r+0x400, i+0x180, j, e);
+                                    return new(ui, r+start, i+0x180, j, e);
                             }
                         }
                         node = Ptr(node);
@@ -111,10 +154,13 @@ public sealed partial class Poe1Live
                      !TryBox(element, width, height, 0x140, out pos, out size)) continue;
             if (Metadata(entity) != path || Ptr(node+list.Element) != element) continue;
             bool loot = path.Contains("WorldItem", StringComparison.OrdinalIgnoreCase);
-            result.Add(new(path, loot, pos.X, pos.Y, size.X, size.Y));
+            result.Add(new(path, loot, pos.X, pos.Y, size.X, size.Y)
+            {
+                Entity = entity, Element = element, Text = LabelText(element)
+            });
         }
         if (head == 0 || (linked == 0 && now >= nextLabels)) labelList = null;
-        LabelStatus = $"UI +{list.Ui:X}/{list.Root:X}/{list.Head:X} · пара {list.Element:X}/{list.Entity:X} · записей {seen.Count} · связанных {linked} · видимых {result.Count}";
+        LabelStatus = $"UI {(list.Ui < 0 ? "state" : $"+{list.Ui:X}")}/{list.Root:X}/{list.Head:X} · пара {list.Element:X}/{list.Entity:X} · записей {seen.Count} · связанных {linked} · видимых {result.Count}";
         return ReadArea() == zone.Area && Head(state,list) == head ? result.ToArray() : [];
     }
 
