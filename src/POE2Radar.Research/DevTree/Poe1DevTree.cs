@@ -42,20 +42,30 @@ internal static class Poe1DevTree
             if (process.MainModuleSize < Poe1Live.Slot+8) throw new InvalidOperationException("Unsupported Steam build.");
             var reader = new MemoryReader(process);
             var live = new Poe1Live(reader.TryReadBytes,process.MainModuleBase);
+            using var inspector = new Poe1ClickInspector(client.MainWindowHandle);
+            var captureGate = new object();
             object Capture()
+            {
+                lock (captureGate) return ReadSnapshot(false);
+            }
+            object ReadSnapshot(bool inspecting)
             {
                 client.Refresh();
                 var hwnd = client.MainWindowHandle;
                 if (hwnd==0 || !GetClientRect(hwnd,out var r)) throw new InvalidOperationException("Game window unavailable");
-                return live.CaptureDevTree(process.ProcessId,r.Right-r.Left,r.Bottom-r.Top);
+                return live.CaptureDevTree(process.ProcessId,r.Right-r.Left,r.Bottom-r.Top,inspecting);
             }
-            using var server = new DevTreeServer(reader,0,port,Capture);
+            using var server = new DevTreeServer(reader,0,port,Capture) { Inspector = inspector };
             server.Start();
             var url = $"http://localhost:{port}/";
             Console.WriteLine($"PoE1 Steam PID {ids[0]} | DevTree {url} | Ctrl+C to stop");
             try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
             catch (Exception e) { Console.Error.WriteLine(e.Message); }
-            while (!client.HasExited) Thread.Sleep(500);
+            while (!client.HasExited)
+            {
+                inspector.CapturePending(() => { lock (captureGate) return ReadSnapshot(true); });
+                Thread.Sleep(15);
+            }
             return 0;
         }
         catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }

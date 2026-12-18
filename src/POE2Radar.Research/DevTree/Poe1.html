@@ -36,6 +36,9 @@ summary::marker{color:#dfa95b}
 #location{word-break:break-all;color:#efc27d}
 @media(max-width:850px){main{grid-template-columns:1fr}}
 </style>
+<div class="line"><button id="inspect">Инспектор ПКМ</button><b id="inspectorState">Выключен</b>
+<small>На 60 секунд забирает ПКМ в активном окне игры. Esc выключает. ЛКМ работает как обычно.</small></div>
+<div id="result" aria-live="polite"></div>
 <nav>
 <input id="query" type="search" placeholder="Поиск по снимку и прочитанным полям">
 <button id="collapse">Свернуть всё</button>
@@ -170,6 +173,85 @@ function jump(addr){
  if(!valid(addr)){$('error').textContent='Введите адрес в формате 0x…';return}
  custom=hex(addr);$('query').value='';expanded.add('Address/'+custom);render(true)
 }
+let inspecting=false, polling=false, lastSeq=0, picked=null
+function resolvePoint(data,point){
+ const map=new Map(data.ui.nodes.map(n=>[n.address,n]))
+ const candidates=[]
+ const sizeOK=data.width===point.width&&data.height===point.height
+ function include(address,box,source){
+   if(!box||!sizeOK||point.x<box.x||point.y<box.y||point.x>=box.x+box.width||point.y>=box.y+box.height)return
+   const chain=[],seen=new Set()
+   let n=map.get(address)
+   while(n&&!seen.has(n.address)&&chain.length<48){
+     seen.add(n.address);chain.unshift(n.address);n=map.get(n.parent)
+   }
+   candidates.push({address,source,box,chain})
+ }
+ for(const n of map.values())include(n.address,n.box,'UI')
+ for(const l of data.labels)if(!candidates.some(c=>c.address===l.element))include(l.element,l,'Label')
+ candidates.sort((a,b)=>(a.box.width*a.box.height-b.box.width*b.box.height)||b.chain.length-a.chain.length)
+ return {point,sizeOK,boxes:data.ui.nodes.filter(n=>n.box).length,hit:candidates[0]||null,candidates,
+         comparison:data.comparison,utc:data.utc,state:data.roots.state,generation:data.generation,pid:data.pid}
+}
+function describePick(){
+ const out=$('result')
+ if(!picked){out.textContent='';return}
+ const {point,hit,boxes,sizeOK,comparison}=picked
+ out.textContent='ПКМ #'+point.seq+' · X '+point.x+' Y '+point.y+' · '+(hit?
+  'Кандидат '+hit.address+' · '+hit.source:!sizeOK?'Изменился размер окна':boxes?
+  'Нет совпадений под курсором · рамок UI '+boxes:'Рамки UI не найдены')+
+  (comparison?.comparable?' · Изменений между кликами '+comparison.total:'')
+}
+function inspectBranch(){
+ if(!picked)return
+ const hit=picked.hit
+ item(tree,'Click','Инспектор ПКМ · '+(hit?.address||'нет совпадения'),picked,b=>{
+   if(hit){
+     const current=nodes.get(hit.address)||snap.labels.find(l=>l.element===hit.address)
+     if(current)record(b,'Click/Selected',current)
+     else add(b,'small','Элемент отсутствует в текущем снимке')
+     item(b,'Click/Parents','Цепочка родителей',hit.chain,c=>{
+       for(const a of hit.chain.slice(0,-1))if(nodes.has(a))record(c,'Click/Parents/'+a,nodes.get(a))
+     })
+   }
+   if(picked.comparison){
+     const list=picked.comparison.changes
+     item(b,'Click/Changes',picked.comparison.comparable?'Изменившиеся поля ['+list.length+'] · возможны совпадения':'Точка для сравнения записана. Нажмите ПКМ ещё раз.',list,c=>fields(c,'Click/Changes',list))
+   }
+   fields(b,'Click/Info',{point:picked.point,candidates:picked.candidates})
+ },hit?.address)
+}
+async function inspect(mode){
+ if(offline||polling&&!mode)return
+ polling=true
+ try{
+   const res=await fetch('/api/inspect?after='+lastSeq+(mode?'&mode='+mode:''),{method:mode?'POST':'GET',headers:{'X-DevTree':'poe1'},cache:'no-store'})
+   if(!res.ok)throw Error('Инспектор недоступен')
+   const state=await res.json()
+   if(offline)return
+   inspecting=state.armed
+   $('inspect').textContent=inspecting?'Выключить инспектор':'Инспектор ПКМ'
+   $('inspect').classList.toggle('on',inspecting)
+   $('inspectorState').textContent=state.fault||(inspecting?(state.installed?'Активен · Esc выключает':'Включается…'):'Выключен')
+   if(!state.last||state.last.seq<=lastSeq)return
+   lastSeq=state.last.seq
+   if(!state.snapshot)return
+   const data=state.snapshot
+   if(snap?.generation!==data.generation||snap?.roots.state!==data.roots.state)clearTree()
+   picked=resolvePoint(data,state.last)
+   epoch++;paused=false;$('pause').textContent='Пауза'
+   expanded.add('Click');expanded.add('Click/Selected');expanded.add('Click/Selected/Children')
+   if(!picked.hit)expanded.add('Click/Changes')
+   chosen=picked.hit?'Click/Selected':'Click'
+   custom='';$('query').value='';show(data);tree.scrollTop=0;tree.scrollLeft=0
+ }catch(e){$('inspectorState').textContent=e.message}
+ finally{polling=false}
+}
+$('inspect').onclick=()=>inspect(inspecting?'off':'on')
+window.addEventListener('pagehide',()=>{
+ if(inspecting&&!offline)fetch('/api/inspect?mode=off',{method:'POST',headers:{'X-DevTree':'poe1'},keepalive:true}).catch(()=>{})
+})
+
 function render(reset=false){
  if(!snap)return
  const y=tree.scrollTop,x=tree.scrollLeft
@@ -185,6 +267,7 @@ function render(reset=false){
    for(const [addr,page] of cache)if(matches(page))memory(tree,'Search',addr)
    if(!tree.childElementCount)add(tree,'small','Совпадений нет')
  }else{
+   inspectBranch()
    if(custom)item(tree,'Address/'+custom,'Адрес '+custom,{address:custom},b=>slots(b,'Address/'+custom,custom,[]),custom)
    const roots=snap.roots
    for(const [name,key] of Object.entries({InGameState:'state',GameState:'game',AreaInstance:'area',LocalPlayer:'player',AreaInfo:'info'})){
@@ -215,12 +298,15 @@ function render(reset=false){
  tree.scrollTop=reset?0:y;tree.scrollLeft=reset?0:x
 }
 function clearTree(){
+ picked=null;describePick()
  cache.clear();expanded.clear();changed.clear();active.clear();custom='';chosen='';$('query').value=''
  $('detail').textContent='';$('links').replaceChildren();$('location').textContent='Выберите узел'
  expanded.add('InGameState');expanded.add('UI')
 }
 function show(data){
  snap=data
+ if(picked&&(picked.generation!==data.generation||picked.state!==data.roots.state||picked.pid!==data.pid))picked=null
+ describePick()
  $('status').textContent=[offline?'Файл':'PoE1',data.name||data.code,'PID '+data.pid,new Date(data.utc).toLocaleTimeString(),
  data.width+' × '+data.height,'UI '+data.ui.nodes.length,'Объекты '+data.entities.length,data.labelStatus,
  data.ui.truncated?'Достигнут лимит обхода':''].filter(Boolean).join(' · ')
@@ -265,7 +351,10 @@ $('file').onchange=async e=>{
    const file=e.target.files[0];if(!file)return
    const data=JSON.parse(await file.text())
    if(data.schema!=='poe1-devtree/1'||!Array.isArray(data.ui?.nodes)||!Array.isArray(data.entities)||!data.roots||!Array.isArray(data.labels))throw Error('Ожидается JSON PoE1 DevTree')
-   epoch++;offline=true;clearTree()
+   if(inspecting)await inspect('off')
+   epoch++;offline=true;clearTree();picked=data.inspection||null
+   $('inspect').disabled=true;$('inspectorState').textContent='Файл'
+   if(picked){expanded.add('Click');expanded.add('Click/Selected');expanded.add('Click/Selected/Children')}
    for(const page of data.memory||[])if(valid(page.addr)&&Array.isArray(page.rows))cache.set(page.addr,page)
    $('live').hidden=false;$('once').disabled=$('pause').disabled=true;$('error').textContent=''
    show(data)
@@ -274,15 +363,18 @@ $('file').onchange=async e=>{
 }
 $('live').onclick=()=>location.reload()
 $('save').onclick=()=>{
- const data={...snap,memory:[...cache.values()]}
+ const data={...snap,inspection:picked,memory:[...cache.values()]}
  const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
  const a=document.createElement('a');a.href=url;a.download='poe1-devtree-'+snap.code+'-'+snap.utc.replace(/[^0-9]/g,'')+'.json'
  a.click();setTimeout(()=>URL.revokeObjectURL(url),30000)
 }
 clearTree()
 if(location.protocol==='file:'){
- offline=true;$('pause').disabled=$('once').disabled=true
+ offline=true;$('inspect').disabled=true;$('pause').disabled=$('once').disabled=true
  $('status').textContent='Автономный просмотр · откройте JSON'
-}else{update();setInterval(()=>update(),2000)}
+}else{
+ update();setInterval(()=>update(),2000)
+ inspect();setInterval(()=>{if(inspecting)inspect()},350)
+}
 </script>
 </html>

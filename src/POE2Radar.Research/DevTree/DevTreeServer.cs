@@ -34,6 +34,7 @@ public sealed class DevTreeServer : IDisposable
     private volatile bool _running;
     private readonly Func<object>? _poe1Snapshot;
     private readonly int _port;
+    internal Poe1ClickInspector? Inspector { get; init; }
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
@@ -75,9 +76,16 @@ public sealed class DevTreeServer : IDisposable
             ctx.Response.Headers["X-Frame-Options"] = "DENY";
             ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
             ctx.Response.Headers["Cross-Origin-Resource-Policy"] = "same-origin";
-            if (req.HttpMethod != "GET" || req.RemoteEndPoint == null || !IPAddress.IsLoopback(req.RemoteEndPoint.Address)
+            bool inspect = path == "/api/inspect" && req.Headers["X-DevTree"] == "poe1";
+            if ((req.HttpMethod != "GET" && !(inspect && req.HttpMethod == "POST")) || req.RemoteEndPoint == null || !IPAddress.IsLoopback(req.RemoteEndPoint.Address)
                 || !string.Equals(req.UserHostName,$"localhost:{_port}",StringComparison.OrdinalIgnoreCase))
                 Write(ctx,403,"{}");
+            else if (inspect && Inspector is { } inspector)
+            {
+                var command = req.HttpMethod == "POST" ? req.QueryString["mode"] : null;
+                var after = ParseInt(req.QueryString["after"],0,0,int.MaxValue);
+                Write(ctx,200,JsonSerializer.Serialize(inspector.State(command,after),Json));
+            }
             else if (path == "/") WriteHtml(ctx,Poe1DevTree.Page);
             else if (path == "/api/snapshot") Write(ctx,200,JsonSerializer.Serialize(_poe1Snapshot(),Json));
             else if (path == "/api/mem" && req.Headers["X-DevTree"] == "poe1" &&

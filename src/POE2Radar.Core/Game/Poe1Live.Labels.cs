@@ -212,7 +212,7 @@ public sealed partial class Poe1Live
         return ReadArea() == zone.Area && Head(state,list) == head ? result.ToArray() : [];
     }
 
-    bool TryBox(nint element, int width, int height, int parentOffset, out XY pos, out XY size)
+    bool TryBox(nint element, int width, int height, int parentOffset, out XY pos, out XY size, bool panels = false)
     {
         pos = size = default;
         bool scroll = false;
@@ -236,7 +236,11 @@ public sealed partial class Poe1Live
             if (depth == 0)
             {
                 size = new XY(BitConverter.ToSingle(data[sizeOffset..]),BitConverter.ToSingle(data[(sizeOffset+4)..])) * scale;
-                if (!(size.X >= 6 && size.X < width*.8f && size.Y >= 5 && size.Y < height*.3f)) return false;
+                if (panels)
+                {
+                    if (!(size.X >= 2 && size.X <= width && size.Y >= 2 && size.Y <= height)) return false;
+                }
+                else if (!(size.X >= 6 && size.X < width*.8f && size.Y >= 5 && size.Y < height*.3f)) return false;
             }
             element = (nint)BitConverter.ToInt64(data[parentOffset..]);
             if (element == 0) return depth > 0 && pos.X < width && pos.Y < height && pos.X+size.X > 0 && pos.Y+size.Y > 0;

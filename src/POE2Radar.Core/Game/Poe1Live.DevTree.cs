@@ -30,7 +30,10 @@ public sealed partial class Poe1Live
         return result;
     }
 
-    public object CaptureDevTree(int pid, int width, int height)
+    private Dictionary<nint,nint>? priorClick;
+    private uint clickGeneration;
+
+    public object CaptureDevTree(int pid, int width, int height, bool inspecting = false)
     {
         var now = Environment.TickCount64;
         var frame = Sample(now);
@@ -40,6 +43,7 @@ public sealed partial class Poe1Live
         var state = Ptr(current);
         var area = zone.Area;
         if (area == 0 || Ptr(state + Area) != area) throw new InvalidOperationException("Смена локации");
+        var comparison = inspecting ? CompareClick(state,frame.Generation) : null;
         var labels = ReadLabels(now,width,height);
         var ids = entityIds.ToLookup(pair => pair.Value, pair => pair.Key);
         var entities = frame.Objects.Select(o =>
@@ -67,12 +71,45 @@ public sealed partial class Poe1Live
                 treeOffset = Hex(frame.TreeOffset), gridOffset = Hex(frame.GridOffset),
                 mapWidth = frame.Map?.Width, mapHeight = frame.Map?.Height, frame.TileStatus, labelList
             },
-            entities, ui,
+            entities, ui, comparison,
             tiles = frame.Tiles.Select(t => new { t.Path, gridX = t.Grid?.X, gridY = t.Grid?.Y,
                 parts = t.Parts?.Select(p => new { p.X, p.Y }).ToArray() }).ToArray(),
             labels = labels.Select(l => new { element = Hex(l.Element), entity = Hex(l.Entity),
                 l.Text, l.Path, l.Loot, l.Source, l.X, l.Y, l.Width, l.Height }).ToArray()
         };
+    }
+
+    // Changes between clicks are leads, never an assertion of hover or visibility.
+    object CompareClick(nint state, uint zoneId)
+    {
+        var values = new Dictionary<nint,nint>();
+        var tables = new List<(nint Address,string Path)> { (state,"state") };
+        var visited = new HashSet<nint> { state };
+        var changes = new List<object>();
+        bool comparable = clickGeneration == zoneId && priorClick != null;
+        Span<byte> data = stackalloc byte[0xC00];
+        int total = 0;
+        for (int i = 0; i < tables.Count; i++)
+        {
+            var (table,path) = tables[i];
+            int bytes = ReadPrefix(table,data);
+            for (int j = 0; j+8 <= bytes; j += 8)
+            {
+                nint value = (nint)BitConverter.ToInt64(data[j..]);
+                if (value != 0 && !AddressOk(value)) continue;
+                if (i == 0 && j >= 0x100 && value != 0 && visited.Add(value))
+                    tables.Add((value,"state+" + Hex(j)));
+                if (!values.TryAdd(table+j,value) || !comparable ||
+                    !priorClick!.TryGetValue(table+j,out var old) || old == value) continue;
+                total++;
+                if (changes.Count < 256)
+                    changes.Add(new { path = path+"+"+Hex(j), field = Hex(table+j),
+                        before = Hex(old), after = Hex(value), entity = entityPaths.GetValueOrDefault(value) });
+            }
+        }
+        priorClick = values;
+        clickGeneration = zoneId;
+        return new { comparable, total, changes };
     }
 
     // Inspect UI independently of FindLabels. Candidate nodes never drive input.
@@ -99,6 +136,8 @@ public sealed partial class Poe1Live
         Span<byte> directory = stackalloc byte[0x2000];
         Span<byte> probe = stackalloc byte[0x80];
         var layouts = new List<object>();
+        Span<byte> firstChildData = stackalloc byte[0x200];
+        int vectorBudget = 2048;
         for (int t = 0; t < tables.Count; t++)
         {
             var table = tables[t];
@@ -111,29 +150,33 @@ public sealed partial class Poe1Live
                     tables.Add((p,"state+" + Hex(i)));
                 if (probes.Count >= 24000) { truncated = true; break; }
                 if (!probes.Add(p) || read(p,probe) != probe.Length) continue;
-                // A self pointer alone is weak evidence. Also report unfamiliar
-                // layouts when a vector points to another self-linked object.
-                for (int field = 8; field <= 0x60; field += 8)
+                int field = 0;
+                for (int f = 8; f <= 0x60; f += 8)
+                    if (BitConverter.ToInt64(probe[f..]) == p) { field = f; break; }
+                string source = table.Path + "+" + Hex(i);
+                if (field is 8 or 0x28) Add(p,source,0);
+                // Also find vectors with a common parent reference in two children,
+                // even when the assumed Self field is absent.
+                for (int vec = 8; vec <= probe.Length-24 && layouts.Count < 512 && vectorBudget > 0; vec += 8)
                 {
-                    if (BitConverter.ToInt64(probe[field..]) != p) continue;
-                    string source = table.Path + "+" + Hex(i);
-                    if (field is 8 or 0x28) Add(p,source,0);
-                    for (int vec = 8; vec <= probe.Length-24 && layouts.Count < 512; vec += 8)
-                    {
-                        long begin = BitConverter.ToInt64(probe[vec..]);
-                        long end = BitConverter.ToInt64(probe[(vec+8)..]);
-                        long cap = BitConverter.ToInt64(probe[(vec+16)..]);
-                        if (!AddressOk(begin) || !AddressOk(end) || end <= begin || end > cap ||
-                            cap - begin > 524288) continue;
-                        var child = Ptr((nint)begin);
-                        if (child == 0 || child == p || Ptr(child+field) != child) continue;
-                        var backLinks = new List<string>();
-                        for (int j = 8; j < 0x200; j += 8)
-                            if (Ptr(child+j) == p) backLinks.Add(Hex(j));
-                        layouts.Add(new { address = Hex(p), source, selfOffset = Hex(field),
-                            vectorOffset = Hex(vec), vector = Hex(begin), count = (end-begin)/8,
-                            firstChild = Hex(child), backLinks });
-                    }
+                    long begin = BitConverter.ToInt64(probe[vec..]);
+                    long end = BitConverter.ToInt64(probe[(vec+8)..]);
+                    long cap = BitConverter.ToInt64(probe[(vec+16)..]);
+                    if (!AddressOk(begin) || !AddressOk(end) || end <= begin || end > cap ||
+                        cap - begin > 524288) continue;
+                    vectorBudget--;
+                    var child = Ptr((nint)begin);
+                    if (child == 0 || child == p || read(child,firstChildData) != firstChildData.Length) continue;
+                    bool sameSelf = field != 0 && BitConverter.ToInt64(firstChildData[field..]) == child;
+                    var second = end-begin >= 16 ? Ptr((nint)begin+8) : 0;
+                    var backLinks = new List<string>();
+                    for (int j = 8; j < firstChildData.Length; j += 8)
+                        if (BitConverter.ToInt64(firstChildData[j..]) == p &&
+                            (sameSelf || (second != 0 && second != child && Ptr(second+j) == p))) backLinks.Add(Hex(j));
+                    if (!sameSelf && backLinks.Count == 0) continue;
+                    layouts.Add(new { address = Hex(p), source, selfOffset = sameSelf ? Hex(field) : null,
+                        vectorOffset = Hex(vec), vector = Hex(begin), count = (end-begin)/8,
+                        firstChild = Hex(child), backLinks });
                 }
             }
         }
@@ -185,7 +228,7 @@ public sealed partial class Poe1Live
             float? Number(int i) => i+4 <= n && float.IsFinite(BitConverter.ToSingle(header,i))
                 ? BitConverter.ToSingle(header,i) : null;
             int pos = self == 8 ? 0x100 : 0xC0, size = self == 8 ? 0x270 : parentField+0x50;
-            var box = TryBox(el,width,height,parentField,out var p,out var sz)
+            var box = TryBox(el,width,height,parentField,out var p,out var sz,panels: true)
                 ? new { x = p.X, y = p.Y, width = sz.X, height = sz.Y } : null;
             nodes.Add(new {
                 address = Hex(el), path, parent = Hex(parent), children, selfOffset = Hex(self),
