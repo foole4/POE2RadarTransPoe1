@@ -14,7 +14,7 @@ public sealed record GoalRule(string Zone, bool Tile, string Pattern, string Lab
     }
 }
 public sealed record GoalRoute(string Label, string Kind, string Source, int X, int Y, string Status,
-    float Distance, PathCell[] Points, string Path, string? NearbyTile, string Color = "#ffbf4c");
+    float Distance, PathCell[] Points, string Path, string? NearbyTile, string Color = "#ffbf4c", bool OtherSection = false);
 
 /// <summary>Resolve rules against this instance. Persist only paths and area codes, never coordinates.</summary>
 public sealed class Poe1Goals
@@ -90,6 +90,18 @@ public sealed class Poe1Goals
             tileKey = key;
             staticTargets.Clear();
             foreach (var tile in frame.Tiles) Consider(tile, true);
+            // Number before filtering against live objects and the route limit.
+            // Coordinates stay fixed while the player moves around this instance.
+            var groups = staticTargets.Select((target, index) => (target, index))
+                .Where(pair => pair.target.Kind != "exit")
+                .GroupBy(pair => pair.target.Label, StringComparer.OrdinalIgnoreCase).ToArray();
+            foreach (var group in groups)
+            {
+                if (group.Count() < 2) continue;
+                int n = 0;
+                foreach (var (target, index) in group.OrderBy(p => p.target.Cell.Y).ThenBy(p => p.target.Cell.X))
+                    staticTargets[index] = target with { Label = $"{target.Label} #{++n}" };
+            }
         }
 
         var chosen = targets.Concat(staticTargets).OrderBy(t => t.Kind != "custom").ThenBy(t => t.Source == "tile")
@@ -136,7 +148,8 @@ public sealed class Poe1Goals
                 }
                 label = $"Выход №{number}" + (tile ? " ?" : "");
             }
-            result.Add(new(label, t.Kind, t.Source, t.Cell.X, t.Cell.Y, state, distance, points, t.Path, nearby, colors[t.Cell]));
+            result.Add(new(label, t.Kind, t.Source, t.Cell.X, t.Cell.Y, state, distance, points, t.Path, nearby, colors[t.Cell],
+                tile && points.Length != 0 && field.BeyondClosest(points[^1])));
         }
         return result;
     }
@@ -155,6 +168,15 @@ public sealed class Poe1Goals
         readonly PriorityQueue<int, long> approaches = new();
         readonly PathCell target;
         readonly bool tile;
+        long closestSquared = long.MaxValue;
+
+        // The first walkable seed is globally closest. If our path ends farther
+        // away, every closer component has been exhausted without reaching us.
+        public bool BeyondClosest(PathCell end)
+        {
+            long dx = end.X - target.X, dy = end.Y - target.Y;
+            return dx*dx + dy*dy > closestSquared;
+        }
 
         byte Get(int i) => pages[i >> 12]?[i & 4095] ?? 0;
         void Visit(int i, byte direction)
@@ -187,7 +209,7 @@ public sealed class Poe1Goals
         // opens rows, each row expands outwards. Blocked cells still open successors.
         void NextApproach()
         {
-            int cell = approaches.Dequeue();
+            approaches.TryDequeue(out int cell, out long squared);
             int x = cell % w, y = cell / w;
             if (tile)
             {
@@ -199,7 +221,11 @@ public sealed class Poe1Goals
                 if (x <= target.X) Offer(x-1, y);
                 if (x >= target.X) Offer(x+1, y);
             }
-            if (grid.Read(x,y) != 0 && Get(cell) == 0) Visit(cell, End);
+            if (grid.Read(x,y) != 0 && Get(cell) == 0)
+            {
+                closestSquared = Math.Min(closestSquared, squared);
+                Visit(cell, End);
+            }
             // A blocked object may be approached from any adjacent side.
             if (!tile)
                 while (approaches.TryDequeue(out int side, out _)) Visit(side, End);

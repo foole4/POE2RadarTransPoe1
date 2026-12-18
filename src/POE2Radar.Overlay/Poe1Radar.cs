@@ -259,7 +259,20 @@ internal static class Poe1Radar
             }
             if (f.Route != null) DrawRoute(f.Route.Points, Gold, "Exit");
             foreach (var goal in f.Routes)
-                DrawRoute(goal.Points, Color(goal.Color), goal.Label);
+            {
+                if (goal.OtherSection && settings.LocalRoutesOnly) continue;
+                DrawRoute(goal.Points, Color(goal.Color), goal.OtherSection ? $"Подход · {goal.Label}" : goal.Label);
+                if (!goal.OtherSection) continue;
+                var target = XY.Transform(new XY(goal.X + .5f, goal.Y + .5f), transform);
+                rt.PushAxisAlignedClip(bounds, AntialiasMode.Aliased);
+                try
+                {
+                    brush.Color = Color(goal.Color);
+                    rt.DrawEllipse(new Ellipse(target, 7, 7), brush, 2);
+                    rt.DrawText(goal.Label, font, new Rect(target.X + 10, target.Y - 18, 250, 18), brush, DrawTextOptions.Clip);
+                }
+                finally { rt.PopAxisAlignedClip(); }
+            }
             var shown = f.Objects.Where(o => settings.Show(o.Path)).ToList();
             foreach (var dot in shown)
             {
@@ -301,7 +314,7 @@ internal static class Poe1Radar
             }
             else if (f.Routes.Count > 0)
             {
-                Label($"Routes: {f.Routes.Count(r => r.Points.Length > 0)} / {f.Routes.Count}", y, Gold);
+                Label($"Routes: {f.Routes.Count(r => r.Points.Length > 0 && (!settings.LocalRoutesOnly || !r.OtherSection))} / {f.Routes.Count}", y, Gold);
                 y += 18;
             }
             foreach (var dot in shown.OrderBy(o => o.Grid is { } p ? XY.DistanceSquared(p, f.Grid) : float.MaxValue).Take(y == 450 ? 4 : 3))

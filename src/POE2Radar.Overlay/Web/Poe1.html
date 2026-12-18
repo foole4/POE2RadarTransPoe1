@@ -76,6 +76,23 @@ summary{cursor:pointer;color:var(--gold);padding:10px 0}
 #pick .row{justify-content:space-between;flex-wrap:wrap}
 #pickStatus,#gridHint{color:var(--gold)}
 #pickFields .row{margin-top:10px}
+#rules{max-height:360px;scrollbar-gutter:stable}
+#rules>details{border-bottom:1px solid var(--line)}
+#rules>details>summary{padding:6px 9px;background:#24211e;font-weight:600;font-size:13px}
+#rules .entry{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;padding:3px 8px;align-items:start;border-top:1px solid #ffffff0b}
+#rules .entry:hover{background:#ffffff05}
+#rules .entry summary{display:flex;align-items:center;gap:9px;font-size:13px;color:var(--text);padding:4px 0}
+#rules .entry summary:before{content:'▸';color:var(--dim)}
+#rules .entry details[open] summary:before{content:'▾'}
+#rules .entry b,#rules .entry span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+#rules .entry b{flex:1}
+#rules .entry span{flex:1;color:var(--dim);font:12px Consolas,monospace}
+#rules .entry code{display:block;overflow-wrap:anywhere;padding:4px 0;color:var(--dim)}
+#rules .entry button{padding:3px 7px;font-size:12px}
+#rules .entry small{font-size:12px;color:var(--green)}
+#rules .entry button:last-child{color:#f3998e}
+@media(max-width:650px){#rules .entry span{display:none}#rules .entry{padding-inline:2px;gap:3px}}
+#routeFocus{max-width:230px}
 </style>
 </head>
 <body>
@@ -92,6 +109,8 @@ summary{cursor:pointer;color:var(--gold);padding:10px 0}
 <div class="toolbar mapTools">
 <label>Сетка <select id="stepGrid"><option value="0">Выкл.</option><option value="10">10 × 10</option><option value="1">1 × 1</option></select></label>
 <label><input type="checkbox" id="showParts"> Все тайлы</label>
+<label title="Скрыть пути, если ближайшая к тайлу проходимая клетка недоступна с этого участка"><input type="checkbox" data-key="localRoutesOnly"> Только свой участок</label>
+<select id="routeFocus" aria-label="Показать маршрут на сайте"><option value="">Все маршруты</option></select>
 <small id="gridHint"></small><button id="fullMap">На весь экран</button></div>
 <div class="view"><canvas id="map" aria-label="Карта проходимости и метки объектов"></canvas><div id="empty"></div>
 <form id="pick" hidden>
@@ -421,15 +440,22 @@ async function commit(zone,index,entry,newZone=zone){
     if(!response.ok)throw Error(response.status);
     book=await response.json();
     clearForm();
-    if(entry)$('filterZone').value='all';
+    if(entry){
+      const filter=$('filterZone');
+      if(filter.value!=='all'&&!(filter.value==='current'&&(newZone==='*'||newZone===frame?.code)))
+        filter.value=newZone==='*'?'*':newZone===frame?.code?'current':'all';
+      if(newZone!=='*'&&newZone!==frame?.code)expandedRules.add(newZone);
+      collapsedRules.delete(newZone);
+    }
     $('findRule').value='';rules();bookStatus('Справочник сохранён');return true;
   }catch{bookStatus('Сохранить не удалось. Проверьте данные и соединение.',true)}
   finally{saving=false;$('ruleForm').inert=$('rules').inert=false}
 }
+const expandedRules=new Set(),collapsedRules=new Set();
 function rules(){
   if(!book)return;
   const q=$('findRule').value.trim().toLowerCase(),filter=$('filterZone');
-  const codes=Object.keys(book.data.zones).sort();
+  const codes=Object.keys(book.data.zones).sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
   const key=JSON.stringify([tileKey,frame?.code,book.revision,filter.value,q]);
   if(key===lastRules)return;
   lastRules=key;
@@ -441,30 +467,50 @@ function rules(){
   filter.value=[...filter.options].some(o=>o.value===prior)?prior:'all';
   $('rules').replaceChildren();
   let count=0;
-  for(const zone of ['*',...codes]){
+  for(const zone of ['*',...codes.filter(c=>c===frame?.code),...codes.filter(c=>c!==frame?.code)]){
     if(filter.value==='current'&&zone!=='*'&&zone!==frame?.code)continue;
     if(filter.value==='*'&&zone!=='*')continue;
     if(filter.value.startsWith('zone:')&&filter.value.slice(5)!==zone)continue;
-    const group=document.createElement('div'),head=document.createElement('div');
-    head.className='tag';head.textContent=zone==='*'?'Общие для всех локаций':zone===frame?.code?frame.name+' · '+zone:zone;
+    const group=document.createElement('details'),head=document.createElement('summary');
+    head.textContent=zone==='*'?'Общие':zone===frame?.code?frame.name+' · '+zone:zone;
     group.append(head);
+    const active=zone==='*'||zone===frame?.code;
+    const initial=!!q||expandedRules.has(zone)||((active||filter.value!=='all')&&!collapsedRules.has(zone));
+    group.open=initial;
+    let previous=initial;
+    group.ontoggle=()=>{
+      if(q||!group.isConnected||group.open===previous)return;
+      previous=group.open;
+      (group.open?expandedRules:collapsedRules).add(zone);
+      (group.open?collapsedRules:expandedRules).delete(zone);
+    };
     entries(book.data,zone).forEach((r,i)=>{
       if(![r.label,r.pattern,zone].some(text=>text.toLowerCase().includes(q)))return;
       count++;
-      const line=document.createElement('div'),title=document.createElement('b'),path=document.createElement('code'),
+      const line=document.createElement('div'),info=document.createElement('details'),
+        summary=document.createElement('summary'),title=document.createElement('b'),
+        short=document.createElement('span'),path=document.createElement('code'),
         edit=document.createElement('button'),del=document.createElement('button');
-      line.className='rule';title.textContent=r.label;
-      if(r.source==='tile'&&tiles.length&&(zone==='*'||zone===frame?.code)){
+      line.className='entry';title.textContent=r.label;
+      short.textContent=(r.source==='tile'?'Тайл':'Объект')+' · '+r.pattern.split('/').pop();
+      summary.append(title,short);
+      if(r.source==='tile'&&tiles.length&&active){
         const n=tiles.filter(t=>matches(t.path,r.pattern,r.match)).length;
-        title.textContent+=' · '+(n?'мест: '+n:'нет совпадений');
+        const badge=document.createElement('small');
+        badge.textContent='×'+n;badge.title='Мест в этой зоне: '+n;
+        if(!n)badge.style.color='var(--dim)';
+        summary.append(badge);
       }
       path.textContent=(r.source==='tile'?'Тайл':'Объект')+' · '+modes[r.match]+' · '+r.pattern;
+      summary.title=r.label+' · '+path.textContent;
+      info.append(summary,path);
       edit.textContent='Изменить';edit.onclick=()=>editRule(zone,i,r);
       del.textContent='Удалить';del.onclick=()=>{
         if(confirm('Удалить «'+r.label+'» '+(zone==='*'?'для всех локаций':'для '+zone)+'?'))commit(zone,i,null);
       };
-      line.append(title,path,edit,del);group.append(line);
+      line.append(info,edit,del);group.append(line);
     });
+    head.textContent+=' · '+(group.childElementCount-1);
     if(group.childElementCount>1)$('rules').append(group);
   }
   $('ruleCount').textContent='Показано правил: '+count;
@@ -495,20 +541,31 @@ $('ruleForm').onsubmit=e=>{
 get('/api/landmarks').then(data=>{book=data;rules();bookStatus('Автозагрузка при входе в зону')})
   .catch(()=>bookStatus('Справочник недоступен',true));
 const routeColor=route=>route.color||'#ffbf4c';
+const routeKey=r=>r.source+'-'+r.x+'-'+r.y;
+let focusKey='';
+$('routeFocus').onchange=paint;
 function goals(){
+  const focus=$('routeFocus'),routes=frame.routes||[];
+  const key=JSON.stringify([tileKey,routes.map(r=>[routeKey(r),r.label,r.otherSection])]);
+  if(focusKey!==key){
+    const old=focus.value;
+    focusKey=key;focus.length=1;
+    for(const r of routes)focus.add(new Option(r.label+(r.otherSection?' · другой участок':''),routeKey(r)));
+    if(routes.some(r=>routeKey(r)===old))focus.value=old;
+  }
   const messages={unreachable:'нет пути',planning:'поиск пути',arrived:'на месте',offGrid:'вне сетки'};
   $('targets').replaceChildren();
   for(const goal of frame.routes||[]){
     const row=document.createElement('div');
     row.className='target';
     const tile=goal.source==='tile';
-    const label=goal.label.replace(/ *[?]$/,'');
-    const detail=messages[goal.status]||Math.round(goal.distance)+' кл.';
+    const label=goal.label.replace(/ *[?]$/,'').replace(/ #\d+$/,'');
+    const detail=goal.otherSection?'другой участок · до подхода '+Math.round(goal.distance)+' кл.':messages[goal.status]||Math.round(goal.distance)+' кл.';
     function option(path,isTile,text){
       const btn=document.createElement('button'),caption=document.createElement('code');
       btn.type='button';btn.textContent=text;btn.style.color=routeColor(goal);
       btn.onclick=()=>chooseSource(path,isTile,label);
-      caption.textContent=path;
+      caption.textContent=path.split('/').pop();caption.title=path;
       row.append(btn,caption);
     }
     option(goal.path,tile,goal.label+' · '+detail+' · '+(tile?'Тайл':'Объект')+' '+goal.x+' / '+goal.y);
@@ -712,11 +769,16 @@ function paint(){
     ctx.drawImage(terrain,0,0);ctx.restore();
   }
   if(frame.width)drawLayers(ctx,project,w,h);
-  const route=settings.exitRoute && !settings.allExits ? frame.route : null;
+  const focus=$('routeFocus').value;
+  const route=!focus&&settings.exitRoute && !settings.allExits ? frame.route : null;
+  const visibleRoutes=(frame.routes||[]).filter(r=>(!focus||routeKey(r)===focus)&&
+    (!settings.localRoutesOnly||!r.otherSection));
   const messages={noMap:'Ожидание сетки',offGrid:'Игрок вне сетки',planning:'Поиск пути…',
     searching:'Выходы пока не найдены',unreachable:'Нет доступного пути',arrived:'Вы у выхода'};
-  $('routeStatus').textContent=route ? (messages[route.status] || Math.round(route.distance)+' клеток · найдено выходов '+route.exits) : 'Маршрутов: '+(frame.routes||[]).filter(r=>r.points.length).length;
-  for(const route of [frame.route,...(frame.routes||[])]){
+  $('routeStatus').textContent=route ? (messages[route.status] || Math.round(route.distance)+' клеток · найдено выходов '+route.exits)
+    :focus&&!visibleRoutes.length?'Другой участок · маршрут скрыт':'Маршрутов: '+visibleRoutes.filter(r=>r.points.length).length;
+  const drawn=[route,...visibleRoutes];
+  for(const route of drawn){
     if(!route?.points.length)continue;
     ctx.beginPath();
     ctx.moveTo(...project(frame.x,frame.y));
@@ -729,7 +791,14 @@ function paint(){
     ctx.beginPath();ctx.arc(px,py,10,0,Math.PI*2);ctx.stroke();
     ctx.font='bold 13px Segoe UI, sans-serif';ctx.fillStyle=routeColor(route);
     ctx.strokeStyle='#100e0a';ctx.lineWidth=3;
-    ctx.strokeText(route.label||'Выход',px+12,py-5);ctx.fillText(route.label||'Выход',px+12,py-5);
+    const label=route.otherSection?'Подход · '+route.label:route.label||'Выход';
+    ctx.strokeText(label,px+12,py-5);ctx.fillText(label,px+12,py-5);
+    if(route.otherSection){
+      const [tx,ty]=project(route.x+.5,route.y+.5);
+      ctx.beginPath();ctx.moveTo(tx,ty-8);ctx.lineTo(tx+8,ty);ctx.lineTo(tx,ty+8);ctx.lineTo(tx-8,ty);ctx.closePath();
+      ctx.stroke();ctx.fill();
+      ctx.strokeText(route.label,tx+12,ty-5);ctx.fillText(route.label,tx+12,ty-5);
+    }
   }
   function marker(key,u,v){
     const s=settings.styles[key];if(!s.visible)return;
@@ -756,7 +825,7 @@ async function poll(){
     frame=await get('/state');
     const id=frame.session+'-'+frame.generation;
     if(id!==mapZone){
-      mapZone=id;resetCamera();selected=null;$('pick').hidden=true;parts.clear();
+      $('routeFocus').value='';mapZone=id;resetCamera();selected=null;$('pick').hidden=true;parts.clear();
     }
     const newKey=id+'-'+frame.tileCount;
     if(tileKey!==newKey){
