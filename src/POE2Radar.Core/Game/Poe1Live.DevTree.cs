@@ -30,7 +30,9 @@ public sealed partial class Poe1Live
         return result;
     }
 
-    private Dictionary<nint,nint>? priorClick;
+    private Dictionary<(int Branch,nint Table,int Offset),nint>? priorClick;
+    private nint priorState;
+    private DateTimeOffset priorTime;
     private uint clickGeneration;
 
     public object CaptureDevTree(int pid, int width, int height, bool inspecting = false)
@@ -43,7 +45,9 @@ public sealed partial class Poe1Live
         var state = Ptr(current);
         var area = zone.Area;
         if (area == 0 || Ptr(state + Area) != area) throw new InvalidOperationException("Смена локации");
-        var comparison = inspecting ? CompareClick(state,frame.Generation) : null;
+        var clickTime = DateTimeOffset.UtcNow;
+        Dictionary<(int Branch,nint Table,int Offset),nint> clickValues = [];
+        var comparison = inspecting ? CompareClick(state,frame.Generation,clickTime,clickValues) : null;
         var labels = ReadLabels(now,width,height);
         var ids = entityIds.ToLookup(pair => pair.Value, pair => pair.Key);
         var entities = frame.Objects.Select(o =>
@@ -57,9 +61,16 @@ public sealed partial class Poe1Live
                 components = ComponentsForTree(o.Address)
             };
         }).ToArray();
-        var ui = InspectUi(state,labels,width,height);
+        var ui = InspectUi(state,labels,width,height,inspecting);
         if (ReadArea() != area || Ptr(area + Character) != zone.Player)
             throw new InvalidOperationException("Смена локации");
+        if (inspecting)
+        {
+            priorClick = clickValues;
+            priorState = state;
+            priorTime = clickTime;
+            clickGeneration = frame.Generation;
+        }
         return new {
             schema = "poe1-devtree/1", utc = DateTimeOffset.UtcNow, pid, width, height,
             frame.Code, frame.Name, frame.Generation, Status, Diagnostics, LabelStatus,
@@ -80,40 +91,45 @@ public sealed partial class Poe1Live
     }
 
     // Changes between clicks are leads, never an assertion of hover or visibility.
-    object CompareClick(nint state, uint zoneId)
+    object CompareClick(nint state, uint zoneId, DateTimeOffset captured,
+        Dictionary<(int Branch,nint Table,int Offset),nint> values)
     {
-        var values = new Dictionary<nint,nint>();
-        var tables = new List<(nint Address,string Path)> { (state,"state") };
+        var tables = new List<(nint Address,int Branch)> { (state,-1) };
         var visited = new HashSet<nint> { state };
         var changes = new List<object>();
-        bool comparable = clickGeneration == zoneId && priorClick != null;
+        bool comparable = priorState == state && clickGeneration == zoneId && priorClick != null;
+        string? stateBytes = null;
         Span<byte> data = stackalloc byte[0xC00];
         int total = 0;
         for (int i = 0; i < tables.Count; i++)
         {
-            var (table,path) = tables[i];
+            var (table,branch) = tables[i];
+            string path = branch < 0 ? "state" : "state+" + Hex(branch);
             int bytes = ReadPrefix(table,data);
+            if (i == 0) stateBytes = Convert.ToHexString(data[..bytes]);
             for (int j = 0; j+8 <= bytes; j += 8)
             {
                 nint value = (nint)BitConverter.ToInt64(data[j..]);
                 if (value != 0 && !AddressOk(value)) continue;
                 if (i == 0 && j >= 0x100 && value != 0 && visited.Add(value))
-                    tables.Add((value,"state+" + Hex(j)));
-                if (!values.TryAdd(table+j,value) || !comparable ||
-                    !priorClick!.TryGetValue(table+j,out var old) || old == value) continue;
+                    tables.Add((value,j));
+                // Overlapping buffers can reuse a field address under another
+                // parent. Compare only the same path on the same table.
+                var key = (branch,table,j);
+                values[key] = value;
+                if (!comparable || !priorClick!.TryGetValue(key,out var old) || old == value) continue;
                 total++;
                 if (changes.Count < 256)
                     changes.Add(new { path = path+"+"+Hex(j), field = Hex(table+j),
                         before = Hex(old), after = Hex(value), entity = entityPaths.GetValueOrDefault(value) });
             }
         }
-        priorClick = values;
-        clickGeneration = zoneId;
-        return new { comparable, total, changes };
+        return new { comparable, captured, previous = comparable ? (DateTimeOffset?)priorTime : null,
+            stateBytes, total, changes };
     }
 
     // Inspect UI independently of FindLabels. Candidate nodes never drive input.
-    object InspectUi(nint state, ScreenLabel[] labels, int width, int height)
+    object InspectUi(nint state, ScreenLabel[] labels, int width, int height, bool inspecting)
     {
         const int limit = 12000;
         var pending = new Queue<(nint Address, string Path, int Depth)>();
@@ -134,7 +150,21 @@ public sealed partial class Poe1Live
         var tables = new List<(nint Address,string Path)> { (state,"state") };
         var directories = new HashSet<nint> { state };
         Span<byte> directory = stackalloc byte[0x2000];
-        Span<byte> probe = stackalloc byte[0x80];
+        // During inspection, look for known ground text before imposing any
+        // Self, Children, visibility or entity-link assumptions on the object.
+        var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var o in objects)
+        {
+            if (o.Path.EndsWith("/Waypoint",StringComparison.OrdinalIgnoreCase))
+            {
+                targets.Add("Waypoint");
+                targets.Add("Путевая точка");
+            }
+            if ((o.Item?.BaseName ?? o.Item?.ReferenceName) is { Length: >= 3 } name) targets.Add(name);
+        }
+        var textMatches = new List<object>();
+        Span<byte> buffer = stackalloc byte[0x440];
+        int textBudget = 4096;
         var layouts = new List<object>();
         Span<byte> firstChildData = stackalloc byte[0x200];
         int vectorBudget = 2048;
@@ -149,7 +179,28 @@ public sealed partial class Poe1Live
                 if (t == 0 && i >= 0x100 && i < 0xC00 && directories.Add(p))
                     tables.Add((p,"state+" + Hex(i)));
                 if (probes.Count >= 24000) { truncated = true; break; }
-                if (!probes.Add(p) || read(p,probe) != probe.Length) continue;
+                if (!probes.Add(p)) continue;
+                int available = ReadPrefix(p, inspecting && targets.Count > 0 ? buffer : buffer[..0x80]);
+                if (available < 0x80) continue;
+                var probe = buffer[..0x80];
+                if (inspecting && textMatches.Count < 128 && targets.Count > 0)
+                {
+                    for (int off = 0; off+32 <= available && textBudget > 0; off += 8)
+                    {
+                        long length = BitConverter.ToInt64(buffer[(off+16)..]);
+                        long capacity = BitConverter.ToInt64(buffer[(off+24)..]);
+                        if (length is < 3 or > 160 || capacity < length || capacity > 4096) continue;
+                        var ptr = capacity == 7 ? p+off : (nint)BitConverter.ToInt64(buffer[off..]);
+                        if (!AddressOk(ptr)) continue;
+                        textBudget--;
+                        var text = Text(ptr,(int)length);
+                        if (text.Length != length) continue;
+                        var match = text.Split('\n').Select(line => line.Trim()).FirstOrDefault(targets.Contains);
+                        if (match == null) continue;
+                        textMatches.Add(new { address = Hex(p), path = table.Path + "+" + Hex(i),
+                            textOffset = Hex(off), match, linkedEntity = entityPaths.GetValueOrDefault(p) });
+                    }
+                }
                 int field = 0;
                 for (int f = 8; f <= 0x60; f += 8)
                     if (BitConverter.ToInt64(probe[f..]) == p) { field = f; break; }
@@ -237,6 +288,6 @@ public sealed partial class Poe1Live
                 localWidth = Number(size), localHeight = Number(size+4), box, texts, links
             });
         }
-        return new { nodes, layouts, truncated, candidates = seen.Count, directoryProbes = probes.Count, directories = tables.Count };
+        return new { nodes, layouts, textMatches, targets, textBudgetExhausted = textBudget == 0, truncated, candidates = seen.Count, directoryProbes = probes.Count, directories = tables.Count };
     }
 }

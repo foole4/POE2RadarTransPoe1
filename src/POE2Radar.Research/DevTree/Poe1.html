@@ -191,7 +191,7 @@ function resolvePoint(data,point){
  for(const l of data.labels)if(!candidates.some(c=>c.address===l.element))include(l.element,l,'Label')
  candidates.sort((a,b)=>(a.box.width*a.box.height-b.box.width*b.box.height)||b.chain.length-a.chain.length)
  return {point,sizeOK,boxes:data.ui.nodes.filter(n=>n.box).length,hit:candidates[0]||null,candidates,
-         comparison:data.comparison,utc:data.utc,state:data.roots.state,generation:data.generation,pid:data.pid}
+         clickUi:data.ui,clickEntities:data.entities,clickLabels:data.labels,comparison:data.comparison,utc:data.utc,state:data.roots.state,generation:data.generation,pid:data.pid}
 }
 function describePick(){
  const out=$('result')
@@ -200,6 +200,7 @@ function describePick(){
  out.textContent='ПКМ #'+point.seq+' · X '+point.x+' Y '+point.y+' · '+(hit?
   'Кандидат '+hit.address+' · '+hit.source:!sizeOK?'Изменился размер окна':boxes?
   'Нет совпадений под курсором · рамок UI '+boxes:'Рамки UI не найдены')+
+  (picked.clickUi?' · Совпадений текста '+(picked.clickUi.textMatches?.length||0):'')+
   (comparison?.comparable?' · Изменений между кликами '+comparison.total:'')
 }
 function inspectBranch(){
@@ -212,6 +213,13 @@ function inspectBranch(){
      else add(b,'small','Элемент отсутствует в текущем снимке')
      item(b,'Click/Parents','Цепочка родителей',hit.chain,c=>{
        for(const a of hit.chain.slice(0,-1))if(nodes.has(a))record(c,'Click/Parents/'+a,nodes.get(a))
+     })
+   }
+   if(picked.clickUi){
+     const ui=picked.clickUi, matches=ui.textMatches||[]
+     item(b,'Click/Text','Текст без проверки видимости ['+matches.length+']',matches,c=>fields(c,'Click/Text',matches))
+     item(b,'Click/Frozen','Снимок при ПКМ · '+new Date(picked.utc).toLocaleTimeString(),{targets:ui.targets,limit:ui.textBudgetExhausted},c=>{
+       fields(c,'Click/Frozen',{ui,entities:picked.clickEntities,labels:picked.clickLabels})
      })
    }
    if(picked.comparison){
@@ -242,6 +250,7 @@ async function inspect(mode){
    epoch++;paused=false;$('pause').textContent='Пауза'
    expanded.add('Click');expanded.add('Click/Selected');expanded.add('Click/Selected/Children')
    if(!picked.hit)expanded.add('Click/Changes')
+   if(picked.clickUi?.textMatches?.length)expanded.add('Click/Text')
    chosen=picked.hit?'Click/Selected':'Click'
    custom='';$('query').value='';show(data);tree.scrollTop=0;tree.scrollLeft=0
  }catch(e){$('inspectorState').textContent=e.message}
