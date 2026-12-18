@@ -8,15 +8,15 @@ namespace POE2Radar.Overlay.Web;
 // Only the render loop reads the game. HTTP requests get a complete, immutable frame.
 public sealed class Poe1Server : IDisposable
 {
-    sealed record Snapshot(Poe1Live.Frame? Frame, string Status, bool MapOpen);
+    sealed record Snapshot(Poe1Live.Frame? Frame, string Status, bool MapOpen, string PluginStatus, Poe1Live.ScreenLabel[] Labels);
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict
     };
-    static readonly string Page = ReadPage();
-    static string ReadPage()
+    static readonly string Page = ReadPage("Poe1.html"), PluginPage = ReadPage("Poe1Plugins.html");
+    static string ReadPage(string name)
     {
-        using var reader = new StreamReader(typeof(Poe1Server).Assembly.GetManifestResourceStream("Poe1.html")!);
+        using var reader = new StreamReader(typeof(Poe1Server).Assembly.GetManifestResourceStream(name)!);
         return reader.ReadToEnd();
     }
 
@@ -26,7 +26,7 @@ public sealed class Poe1Server : IDisposable
     public IReadOnlyList<POE2Radar.Core.Pathfinding.GoalRule> Goals => catalog.Rules;
     readonly string origin;
     readonly string session = Guid.NewGuid().ToString("N");
-    volatile Snapshot snapshot = new(null, "Waiting", false);
+    volatile Snapshot snapshot = new(null, "Waiting", false, "", []);
     volatile Poe1Settings settings = new();
     public Poe1Settings Settings => settings;
     public string Url => origin + "/";
@@ -55,8 +55,8 @@ public sealed class Poe1Server : IDisposable
         }
     }
 
-    public void Publish(Poe1Live.Frame? frame, string status, bool mapOpen)
-        => snapshot = new(frame, status, mapOpen);
+    public void Publish(Poe1Live.Frame? frame, string status, bool mapOpen, string pluginStatus = "", Poe1Live.ScreenLabel[]? labels = null)
+        => snapshot = new(frame, status, mapOpen, pluginStatus, labels ?? []);
 
     public void Start()
     {
@@ -94,7 +94,7 @@ public sealed class Poe1Server : IDisposable
         }
         ctx.Response.Headers["X-Frame-Options"] = "DENY";
         ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
-        if (req.HttpMethod == "POST" && path is "/api/settings" or "/api/landmarks")
+        if (req.HttpMethod == "POST" && path is "/api/settings" or "/api/landmarks" or "/api/plugins")
         {
             if (req.Headers["Origin"] != origin || req.ContentType?.Split(';')[0] != "application/json" ||
                 req.ContentLength64 < 1 || req.ContentLength64 > (path == "/api/landmarks" ? 8388608 : 1048576))
@@ -113,8 +113,19 @@ public sealed class Poe1Server : IDisposable
                 Send(new { catalog.Revision, catalog.Data });
                 return;
             }
-            var next = JsonSerializer.Deserialize<Poe1Settings>(req.InputStream, Json);
-            if (next?.Valid() != true) { ApiServer.Write(ctx, 400, "{}"); return; }
+            // Each page owns its settings, so an older map tab cannot undo plug-in changes.
+            Poe1Settings next;
+            if (path == "/api/plugins")
+            {
+                var options = JsonSerializer.Deserialize<Poe1PluginOptions>(req.InputStream, Json) ?? throw new JsonException();
+                next = settings with { Plugins = options };
+            }
+            else
+            {
+                var submitted = JsonSerializer.Deserialize<Poe1Settings>(req.InputStream, Json) ?? throw new JsonException();
+                next = submitted with { Plugins = settings.Plugins };
+            }
+            if (!next.Valid()) { ApiServer.Write(ctx, 400, "{}"); return; }
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             File.WriteAllText(file + ".tmp", JsonSerializer.Serialize(next, Json));
             File.Move(file + ".tmp", file, true);
@@ -128,6 +139,8 @@ public sealed class Poe1Server : IDisposable
         var prefs = settings;
         switch (path)
         {
+            case "/plugins": ApiServer.WriteHtml(ctx, PluginPage); break;
+            case "/api/plugins": Send(new { prefs.Plugins, view.PluginStatus, view.Labels }); break;
             case "/": ApiServer.WriteHtml(ctx, Page); break;
             case "/api/landmarks": Send(new { catalog.Revision, catalog.Data }); break;
             case "/api/settings": Send(prefs); break;
@@ -142,7 +155,7 @@ public sealed class Poe1Server : IDisposable
                     exits = frame?.KnownExits.Select(d => new { d.Path, x = d.Grid?.X, y = d.Grid?.Y }),
                     objects = frame?.Objects.Select(d => new
                     {
-                        d.Path, category = Poe1Settings.Category(d.Path), visible = prefs.Show(d.Path),
+                        d.Path, d.Rarity, d.Hp, d.MaxHp, category = Poe1Settings.Category(d.Path), visible = prefs.Show(d),
                         x = d.Grid?.X, y = d.Grid?.Y,
                         distance = d.Grid is { } p ? XY.Distance(p, frame.Grid) : (float?)null
                     })

@@ -93,12 +93,15 @@ summary{cursor:pointer;color:var(--gold);padding:10px 0}
 #rules .entry button:last-child{color:#f3998e}
 @media(max-width:650px){#rules .entry span{display:none}#rules .entry{padding-inline:2px;gap:3px}}
 #routeFocus{max-width:230px}
+.tabs{flex-wrap:wrap}.tabs button{padding-inline:9px}
+header a{color:var(--gold)}header{flex-wrap:wrap}
+#monsterStats{display:block;line-height:1.7;margin-top:10px}
 </style>
 </head>
 <body>
 <header>
 <svg width="40" height="44" viewBox="0 0 40 44" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="20" cy="22" r="16"/><circle cx="20" cy="22" r="12" opacity=".45"/><path d="M20 1L24 18 39 22 24 26 20 43 16 26 1 22 16 18Z"/><path d="M20 7V37M6 22H34M10 12L30 32M10 32L30 12"/><circle cx="20" cy="22" r="3" fill="#171411"/></svg>
-<strong>PoE 1 · Радар</strong><small>Steam</small><span class="right" id="connection">Подключение</span>
+<strong>PoE 1 · Радар</strong><a href="/plugins" target="_blank" rel="noopener">Плагины ↗</a><span class="right" id="connection">Подключение</span>
 </header>
 <main>
 <div class="hero"><div><div class="tag" id="areaCode">Локация</div><h1 id="area">Ожидание персонажа</h1></div>
@@ -126,14 +129,21 @@ summary{cursor:pointer;color:var(--gold);padding:10px 0}
 <div class="key" id="legend"></div>
 </section>
 <section>
-<div class="tabs"><button class="active" data-pane="markers">Маркеры</button><button data-pane="projection">Карта и Tab</button></div>
+<div class="tabs"><button class="active" data-pane="markers">Маркеры</button><button data-pane="monsters">Монстры</button><button data-pane="projection">Карта и Tab</button></div>
 <div class="content" id="markers">
 <div class="row"><span class="hint">Видимость и цвет</span><span class="right hint">Радиус, пикс.</span></div>
 <div id="styles"></div>
 <label class="toggle"><input type="checkbox" data-key="hideDoodads">Скрыть декорации DoodadNoBlocking</label>
 <label class="toggle"><input type="checkbox" data-key="labels">Названия объектов на карте Tab</label>
 </div>
+<div class="content" id="monsters" hidden>
+<label class="toggle"><input type="checkbox" data-key="detailedMonsters">Отдельные маркеры по редкости</label>
+<div id="monsterStyles"></div>
+<small id="monsterStats"></small>
+<p class="hint">Общий переключатель «Монстры» находится в «Маркерах». При неизвестном здоровье объект остаётся на карте. Трупы скрыты по умолчанию.</p>
+</div>
 <div class="content" id="projection" hidden>
+<div class="row"><button id="panelOn">Показать мини-оверлей</button><button id="panelOff">Скрыть</button></div>
 <label class="toggle"><input type="checkbox" data-key="panel">Малая панель в игре</label>
 <label class="toggle"><input type="checkbox" data-key="tab">Показывать поверх карты по Tab</label>
 <label class="toggle"><input type="checkbox" data-key="terrain">Показать проходимость</label>
@@ -208,7 +218,16 @@ function status(message,error=false){
   $('saved').textContent=message;
   $('saved').classList.toggle('error',error);
 }
+const rarities={Normal:'Normal',Magic:'Magic',Rare:'Rare',Unique:'Unique',Unknown:'Неизвестно',Corpse:'Трупы'};
+function syncPanel(){
+  $('panelOn').classList.toggle('active',settings.panel);
+  $('panelOff').classList.toggle('active',!settings.panel);
+  document.querySelector('[data-key="panel"]').checked=settings.panel;
+}
+$('panelOn').onclick=()=>{if(settings){settings.panel=true;changed()}};
+$('panelOff').onclick=()=>{if(settings){settings.panel=false;changed()}};
 function changed(){
+  syncPanel();
   paint(); list(); legend();
   const id=++revision;
   status('Сохранение…');
@@ -221,9 +240,11 @@ function changed(){
   },180);
 }
 function controls(){
-  $('styles').replaceChildren();
-  for(const [key,name] of Object.entries(names)){
-    const s=settings.styles[key], row=document.createElement('div');
+  syncPanel();
+  for(const [container,labels,styles] of [['styles',names,settings.styles],['monsterStyles',rarities,settings.monsters]]){
+  $(container).replaceChildren();
+  for(const [key,name] of Object.entries(labels)){
+    const s=styles[key], row=document.createElement('div');
     row.className='style';
     row.innerHTML='<label><input type="checkbox">'+name+'</label><input type="color" aria-label="Цвет · '+name+'"><input type="range" min="1" max="14" aria-label="Радиус · '+name+'"><output></output>';
     const [check,color,size]=row.querySelectorAll('input'),out=row.querySelector('output');
@@ -231,7 +252,8 @@ function controls(){
     check.onchange=()=>{s.visible=check.checked;changed()};
     color.oninput=()=>{s.color=color.value;changed()};
     size.oninput=()=>{s.size=+size.value;out.value=size.value;changed()};
-    $('styles').append(row);
+    $(container).append(row);
+  }
   }
   document.querySelectorAll('[data-key]').forEach(el=>{
     el.checked=settings[el.dataset.key];
@@ -260,15 +282,25 @@ function controls(){
 }
 function legend(){
   $('legend').replaceChildren();
-  for(const [k,name] of Object.entries(names)){
-    const s=settings.styles[k],span=document.createElement('span'),dot=document.createElement('i');
+  const detailed=settings.detailedMonsters&&settings.styles.monster.visible;
+  for(const [k,name] of Object.entries(detailed?{...names,...rarities}:names)){
+    if(k==='monster'&&detailed)continue;
+    const s=settings.styles[k]??settings.monsters[k],span=document.createElement('span'),dot=document.createElement('i');
     dot.className='dot';dot.style.background=s.color;span.style.opacity=s.visible?1:.4;
     span.append(dot,name);$('legend').append(span);
   }
 }
-function shown(o){return settings.styles[o.category].visible && !(settings.hideDoodads && /DoodadNoBlocking/i.test(o.path))}
+function markerStyle(o){
+  if(o.category!=='monster')return settings.styles[o.category];
+  if(o.hp===0)return settings.monsters.Corpse;
+  return settings.detailedMonsters?settings.monsters[o.rarity??'Unknown']:settings.styles.monster;
+}
+function shown(o){return settings.styles[o.category].visible && markerStyle(o).visible && !(settings.hideDoodads && /DoodadNoBlocking/i.test(o.path))}
 function list(){
   if(!settings)return;
+  const monsters=(frame?.objects||[]).filter(o=>o.category==='monster');
+  $('monsterStats').textContent='Всего '+monsters.length+' · редкость известна '+monsters.filter(o=>o.rarity).length+
+    ' · здоровье известно '+monsters.filter(o=>o.hp!=null).length+' · трупов '+monsters.filter(o=>o.hp===0).length;
   const q=$('query').value.toLowerCase(),kind=$('kind').value;
   const items=(frame?.objects||[]).filter(o=>($('hiddenRows').checked||shown(o))&&(!kind||o.category===kind)&&o.path.toLowerCase().includes(q))
     .sort((a,b)=>(a.distance??Infinity)-(b.distance??Infinity));
@@ -277,9 +309,11 @@ function list(){
   for(const o of items){
     const row=document.createElement('tr');
     if(!shown(o))row.style.opacity=.55;
-    const cells=[o.path.split('/').pop(),names[o.category],o.distance?.toFixed(1)??'—',o.x==null?'—':o.x.toFixed(1)+' / '+o.y.toFixed(1),o.path];
+    const type=o.category==='monster'?(o.hp===0?'Труп · ':'')+rarities[o.rarity??'Unknown']+
+      (o.hp==null?' · HP ?':' · '+o.hp+'/'+o.maxHp):names[o.category];
+    const cells=[o.path.split('/').pop(),type,o.distance?.toFixed(1)??'—',o.x==null?'—':o.x.toFixed(1)+' / '+o.y.toFixed(1),o.path];
     for(const text of cells)row.insertCell().textContent=text;
-    row.cells[1].style.color=settings.styles[o.category].color;fragment.append(row);
+    row.cells[1].style.color=markerStyle(o).color;fragment.append(row);
   }
   if(!items.length){
     const cell=document.createElement('td');cell.colSpan=5;cell.textContent='Нет подходящих объектов';
@@ -800,14 +834,14 @@ function paint(){
       ctx.strokeText(route.label,tx+12,ty-5);ctx.fillText(route.label,tx+12,ty-5);
     }
   }
-  function marker(key,u,v){
-    const s=settings.styles[key];if(!s.visible)return;
+  function marker(key,u,v,s=settings.styles[key]){
+    if(!s.visible)return;
     const [px,py]=project(u,v),r=fit?Math.max(1,s.size*.65):s.size;
     ctx.beginPath();ctx.arc(px,py,r,0,Math.PI*2);ctx.fillStyle=s.color;ctx.fill();
     ctx.strokeStyle='#090a0c';ctx.stroke();
     if(key==='player'){ctx.beginPath();ctx.arc(px,py,r+5,0,Math.PI*2);ctx.strokeStyle=s.color;ctx.stroke()}
   }
-  for(const o of frame.objects) if(o.x!=null&&shown(o))marker(o.category,o.x,o.y);
+  for(const o of frame.objects) if(o.x!=null&&shown(o))marker(o.category,o.x,o.y,markerStyle(o));
   const term=$('pattern').value.trim().toLowerCase();
   if(term){
     ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.setLineDash([4,3]);

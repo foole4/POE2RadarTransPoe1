@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PoE 1 · Плагины</title>
+<style>
+*{box-sizing:border-box}body{color-scheme:dark;background:#100f0e;color:#f5ead5;font:15px/1.5 "Segoe UI",sans-serif;max-width:920px;margin:auto;padding:24px;accent-color:#e9be77}
+header,.line{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}header{padding-bottom:16px;border-bottom:1px solid #493e32}
+a,output{color:#e9be77}h1,h2{font-family:Georgia,serif;font-weight:400}h2{margin:0;font-size:21px}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr));gap:14px;margin:20px 0}
+section{padding:18px;background:#1b1917;border:1px solid #403529;border-radius:10px}
+p,small{color:#bcb09d}input{cursor:pointer;vertical-align:middle}input[type=checkbox]{width:18px;height:18px}
+input[type=range]{width:90px}article{margin:20px 0;padding:18px;text-align:center;background:#101819}
+b{display:inline-block;padding:3px 10px;background:#050505;color:#eee;font-weight:500}
+#save{color:#88d4be}#list{max-height:360px;overflow:auto}#list div{padding:7px 0;font:13px Consolas,monospace;overflow-wrap:anywhere;border-top:1px solid #38312b}
+</style>
+<header><a href="/">← Карта и маркеры</a><span id="save" role="status">Подключение…</span></header>
+<h1>Плагины · Надписи</h1>
+<p>Рамки видны в активном окне игры, даже когда карта и мини-оверлей скрыты. Включите игровые подписи и вернитесь в игру.</p>
+<main id="cards"></main>
+<section><h2>Что видит радар</h2><p id="status"></p><small id="counts"></small><div id="list"></div></section>
+<script>
+const $=id=>document.getElementById(id);
+let options,version=0,pending=Promise.resolve(),timer;
+function save(){
+  const v=++version;
+  $('save').textContent='Сохранение…';
+  clearTimeout(timer);
+  timer=setTimeout(()=>{
+    const body=JSON.stringify(options);
+    pending=pending.then(async()=>{
+      const res=await fetch('/api/plugins',{method:'POST',headers:{'Content-Type':'application/json'},body});
+      if(!res.ok)throw Error();
+      if(v===version)$('save').textContent='Сохранено';
+    }).catch(()=>{$('save').textContent='Не удалось сохранить'});
+  },120);
+}
+function card(key,title,sample){
+  const s=options[key],box=document.createElement('section');
+  box.innerHTML='<div class="line"><h2></h2><label><input type="checkbox"> Рамки</label></div><article><b></b></article><div class="line"><label>Цвет <input type="color"></label><label>Толщина <input type="range" min="1" max="6"> <output></output></label></div>';
+  box.querySelector('h2').textContent=title;
+  const preview=box.querySelector('b'),[enabled,color,size]=box.querySelectorAll('input');
+  preview.textContent=sample;enabled.checked=s.visible;color.value=s.color;size.value=s.size;
+  function update(){
+    preview.style.outline=s.visible?s.size+'px solid '+s.color:'none';
+    box.querySelector('output').textContent=s.size+' px';
+  }
+  box.oninput=()=>{s.visible=enabled.checked;s.color=color.value;s.size=Number(size.value);update();save()};
+  update();$('cards').append(box);
+}
+async function poll(){
+  try{
+    const response=await fetch('/api/plugins',{cache:'no-store'});
+    if(!response.ok)throw Error();
+    const data=await response.json();
+    if(!options){
+      options=data.plugins;card('signs','Переходы, NPC и прочее','The Mud Flats');card('loot','Лут','Chain Belt');
+      $('save').textContent='Автосохранение';
+    }
+    $('status').textContent=data.pluginStatus;
+    const labels=data.labels,loot=labels.filter(l=>l.loot).length;
+    $('counts').textContent='Подписи '+(labels.length-loot)+' · лут '+loot;
+    $('list').replaceChildren(...labels.map(l=>{
+      const line=document.createElement('div');
+      line.style.color=options[l.loot?'loot':'signs'].color;
+      line.textContent=(l.loot?'Лут':'Объект')+' · '+[l.x,l.y,l.width,l.height].map(Math.round).join(' / ')+' · '+l.path;
+      return line;
+    }));
+  }catch{$('status').textContent='Нет связи с радаром'}
+  setTimeout(poll,500);
+}
+poll();
+</script></html>

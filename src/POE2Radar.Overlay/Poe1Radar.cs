@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using POE2Radar.Core;
 using POE2Radar.Overlay.Native;
 using POE2Radar.Overlay.Web;
+using POE2Radar.Overlay.Plugins;
 using POE2Radar.Core.Game;
 using MapProjection = POE2Radar.Core.Pathfinding.MapProjection;
 using Vortice.Direct2D1;
@@ -74,7 +75,8 @@ internal static class Poe1Radar
                 catch (Exception e) { Report(e.Message); }
             }
             using var window = OverlayWindow.Create();
-            using var panel = new Panel(window, args.Contains("--top-down"));
+            var plugins = new Poe1Plugins();
+            using var panel = new Panel(window, args.Contains("--top-down"), plugins);
             using var stop = new CancellationTokenSource();
             ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; stop.Cancel(); };
             Console.CancelKeyPress += cancel;
@@ -108,8 +110,10 @@ internal static class Poe1Radar
                                 settings.Bosses, site.Goals),
                             KnownExits = goals.Exits
                         };
-                    site.Publish(frame, live.Status, toggle.Open);
-                    if (!active || !window.TrackGameWindow(hwnd))
+                    bool tracked = active && window.TrackGameWindow(hwnd);
+                    plugins.Update(live, now, frame?.Generation, tracked && frame != null, window.Width, window.Height, settings.Plugins);
+                    site.Publish(frame, live.Status, toggle.Open, plugins.Status, plugins.Labels);
+                    if (!tracked)
                     {
                         if (visible) panel.Draw(null, null, site.Settings, false);
                         visible = false;
@@ -125,7 +129,7 @@ internal static class Poe1Radar
                             $"located={frame.Objects.Count(o => o.Grid != null)} gridVector=+0x{frame.GridOffset:X} " +
                             $"terrain={frame.Map?.Width ?? 0}x{frame.Map?.Height ?? 0} {live.Diagnostics} " +
                             $"route={frame.Route?.Status ?? "off"} exits={frame.Route?.Exits ?? 0} length={frame.Route?.Distance:F1} " +
-                            $"tiles={frame.TileStatus} goals={frame.Routes.Count} ready={frame.Routes.Count(r => r.Points.Length > 0)}");
+                            $"labels={plugins.Status} hp={frame.Objects.Count(o=>o.Hp!=null)} rarity={frame.Objects.Count(o=>o.Rarity!=null)} dead={frame.Objects.Count(o=>o.Hp==0)} tiles={frame.TileStatus} goals={frame.Routes.Count} ready={frame.Routes.Count(r => r.Points.Length > 0)}");
                         if (frame == null)
                         {
                             lastGoals = "";
@@ -155,7 +159,7 @@ internal static class Poe1Radar
         }
     }
 
-    sealed class Panel(OverlayWindow window, bool topDown) : IDisposable
+    sealed class Panel(OverlayWindow window, bool topDown, Poe1Plugins plugins) : IDisposable
     {
         readonly TerrainBitmap terrain = new(window.RenderTarget);
         readonly ID2D1SolidColorBrush brush = window.RenderTarget.CreateSolidColorBrush(new Color4(1, 1, 1, 1));
@@ -181,6 +185,13 @@ internal static class Poe1Radar
                     if (f == null) Label(status, 77, Gold);
                     else DrawMap(f, settings, full: false);
                 }
+                if (status != null && f != null)
+                    plugins.Draw(settings.Plugins, (label, color, thickness) =>
+                    {
+                        brush.Color = Color(color);
+                        rt.DrawRectangle(new Vortice.RawRectF(label.X-2,label.Y-2,
+                            label.X+label.Width+2,label.Y+label.Height+2),brush,thickness);
+                    });
             }
             finally { rt.EndDraw(); }
             window.Present();
@@ -273,12 +284,12 @@ internal static class Poe1Radar
                 }
                 finally { rt.PopAxisAlignedClip(); }
             }
-            var shown = f.Objects.Where(o => settings.Show(o.Path)).ToList();
+            var shown = f.Objects.Where(o => settings.Show(o)).ToList();
             foreach (var dot in shown)
             {
                 if (dot.Grid is not { } point) continue;
                 var pixel = XY.Transform(point, transform);
-                var style = settings.Styles[Poe1Settings.Category(dot.Path)];
+                var style = settings.Style(dot);
                 int r = style.Size;
                 if (pixel.X < bounds.Left + r || pixel.X > bounds.Right - r ||
                     pixel.Y < bounds.Top + r || pixel.Y > bounds.Bottom - r) continue;

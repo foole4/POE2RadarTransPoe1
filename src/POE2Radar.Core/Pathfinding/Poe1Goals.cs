@@ -73,7 +73,7 @@ public sealed class Poe1Goals
         var targets = new List<Target>();
         void Consider(Poe1Live.Dot dot, bool tile)
         {
-            if (dot.Grid is not { } p || !Inside(p)) return;
+            if (dot.Hp == 0 || dot.Grid is not { } p || !Inside(p)) return;
             var rule = active.FirstOrDefault(r => r.Tile == tile && r.Matches(dot.Path));
             string? kind = rule?.Kind ?? Guess(dot.Path, tile);
             if (kind == null || kind == "exit" && !allExits || kind == "boss" && !bosses) return;

@@ -11,6 +11,9 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
     public const int Slot = 0x46421C0, Current = 0x10, Area = 0x218, Info = 0xC0, Character = 0x980;
     public sealed record Dot(string Path, XY? Grid)
     {
+        public string? Rarity { get; init; }
+        public int? Hp { get; init; }
+        public int? MaxHp { get; init; }
         public XY[]? Parts { get; init; }
     }
     public sealed record Frame(string Code, XY Grid, IReadOnlyList<Dot> Objects,
@@ -23,6 +26,7 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
         public Pathfinding.ExitRoute? Route { get; init; }
     }
 
+    readonly Dictionary<nint,string> entityPaths = [];
     (nint Area, nint Player, string Code) zone;
     string areaName = "";
     int treeOffset, gridOffset;
@@ -124,6 +128,8 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
         {
             zone = (area, player, code);
             generation++;
+            entityPaths.Clear();
+            ResetLabels();
             // The name following the code may be absent or localized on a different build.
             var label = Text(Ptr(Ptr(area + Info) + 8), 96);
             areaName = label.Length is >= 2 and < 96 && label.Any(char.IsLetter) &&
@@ -171,7 +177,8 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
         }
         if (treeOffset != 0 && now >= nextObjects)
         {
-            nextObjects = now + 400;
+            nextObjects = now + 250;
+            entityPaths.Clear();
             var entities = Walk(area + treeOffset, player);
             objects = [];
             if (entities == null) treeOffset = 0;
@@ -183,7 +190,12 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
                     if (entity == player) continue;
                     string path = Metadata(entity);
                     if (path.StartsWith("Metadata/", StringComparison.Ordinal))
-                        objects.Add(new(path, ObjectGrid(entity, renderOffset)));
+                    {
+                        entityPaths[entity] = path;
+                        var dot = new Dot(path, ObjectGrid(entity, renderOffset));
+                        objects.Add(path.StartsWith("Metadata/Monsters/", StringComparison.OrdinalIgnoreCase)
+                            ? Monster(entity, dot) : dot);
+                    }
                 }
             }
         }

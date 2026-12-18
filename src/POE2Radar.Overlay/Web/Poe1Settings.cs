@@ -1,6 +1,14 @@
+using POE2Radar.Core.Game;
 namespace POE2Radar.Overlay.Web;
 
 public sealed record Poe1Style(string Color, int Size, bool Visible = true);
+
+public sealed record Poe1PluginOptions
+{
+    public Poe1Style Signs { get; init; } = new("#50E6C0",2,false);
+    public Poe1Style Loot { get; init; } = new("#FFBF4C",2,false);
+    public bool Valid() => Poe1Settings.StyleValid(Signs,6) && Poe1Settings.StyleValid(Loot,6);
+}
 
 public sealed record Poe1Settings
 {
@@ -28,7 +36,31 @@ public sealed record Poe1Settings
         ["other"] = new("#D7D3C7", 2)
     };
 
-    public bool Valid() => Scale is >= .1f and <= 5 && PanelScale is >= .5f and <= 6 &&
+    public Poe1PluginOptions Plugins { get; init; } = new();
+    public bool DetailedMonsters { get; init; } = true;
+    public Dictionary<string,Poe1Style> Monsters { get; init; } = new()
+    {
+        ["Normal"] = new("#FF6059",3), ["Magic"] = new("#729CFF",4),
+        ["Rare"] = new("#FFE34D",5), ["Unique"] = new("#FF883D",6),
+        ["Unknown"] = new("#DAA3AA",3), ["Corpse"] = new("#948F88",2,false)
+    };
+
+    public static bool StyleValid(Poe1Style? s, int max) => s is { Size: >= 1, Color.Length: 7 } &&
+        s.Size <= max && s.Color[0] == '#' && s.Color.Skip(1).All(char.IsAsciiHexDigit);
+
+    public Poe1Style Style(Poe1Live.Dot dot)
+    {
+        var category = Category(dot.Path);
+        if (category != "monster") return Styles[category];
+        if (dot.Hp == 0) return Monsters["Corpse"];
+        return DetailedMonsters ? Monsters[dot.Rarity ?? "Unknown"] : Styles[category];
+    }
+
+    public bool Show(Poe1Live.Dot dot) => Show(dot.Path) && Style(dot).Visible;
+
+    public bool Valid() => Plugins?.Valid() == true && Monsters is {Count:6} &&
+        new Poe1Settings().Monsters.Keys.All(k => Monsters.TryGetValue(k,out var m) && StyleValid(m,14)) &&
+        Scale is >= .1f and <= 5 && PanelScale is >= .5f and <= 6 &&
         OffsetX is >= -1500 and <= 1500 && OffsetY is >= -1500 and <= 1500 &&
         Opacity is >= 0 and <= 1 && Styles is { Count: 6 } &&
         new Poe1Settings().Styles.Keys.All(k => Styles.TryGetValue(k, out var style) &&
