@@ -10,13 +10,22 @@ section{padding:18px;background:#1b1917;border:1px solid #403529;border-radius:1
 p,small{color:#bcb09d}input{cursor:pointer;vertical-align:middle}input[type=checkbox]{width:18px;height:18px}
 input[type=range]{width:90px}article{margin:20px 0;padding:18px;text-align:center;background:#101819}
 b{display:inline-block;padding:3px 10px;background:#050505;color:#eee;font-weight:500}
-#save{color:#88d4be}#list{max-height:360px;overflow:auto}#list div{padding:7px 0;font:13px Consolas,monospace;overflow-wrap:anywhere;border-top:1px solid #38312b}
+#save{color:#88d4be}#list,#drops{max-height:360px;overflow:auto}
+#drops div{padding:10px 0;border-top:1px solid #38312b;overflow-wrap:anywhere}
+#drops code,#drops small{display:block;color:#bcb09d}
+#drops strong{color:#e9be77}
+section+section{margin-top:18px}
+input[type=search]{font:inherit;border-radius:5px;border:1px solid #604f3a;padding:8px;width:100%;margin:12px 0;background:#100f0e}#list div{padding:7px 0;font:13px Consolas,monospace;overflow-wrap:anywhere;border-top:1px solid #38312b}
 </style>
 <header><a href="/">← Карта и маркеры</a><span id="save" role="status">Подключение…</span></header>
 <h1>Плагины · Надписи</h1>
 <p>Рамки видны в активном окне игры, даже когда карта и мини-оверлей скрыты. Включите игровые подписи и вернитесь в игру.</p>
 <main id="cards"></main>
-<section><h2>Что видит радар</h2><p id="status"></p><small id="counts"></small><div id="list"></div></section>
+<section><h2>Предметы на земле и Waypoint</h2>
+<p>Объекты зоны видны здесь независимо от рамок. Имя базы и ключ иконки могут отличаться от названия на экране.</p>
+<input type="search" id="search" placeholder="Имя, Metadata или Art/2DItems/…" aria-label="Поиск предмета">
+<small id="itemCounts"></small><div id="drops"></div></section>
+<section><h2>Экранные надписи</h2><p id="status"></p><small id="counts"></small><div id="list"></div></section>
 <script>
 const $=id=>document.getElementById(id);
 let options,version=0,pending=Promise.resolve(),timer;
@@ -46,6 +55,31 @@ function card(key,title,sample){
   box.oninput=()=>{s.visible=enabled.checked;s.color=color.value;s.size=Number(size.value);update();save()};
   update();$('cards').append(box);
 }
+let nearby=[],lastItems='';
+function items(){
+  const q=$('search').value.toLowerCase().trim();
+  const key=JSON.stringify([q,nearby]);
+  if(key===lastItems)return;
+  lastItems=key;
+  const loot=nearby.filter(o=>o.item);
+  const found=nearby.filter(o=>[o.path,o.displayName,o.item?.icon,o.item?.metadata].some(t=>t?.toLowerCase().includes(q)));
+  $('itemCounts').textContent='Предметов '+loot.length+' · имён баз '+loot.filter(o=>o.item.baseName).length+
+    ' · иконок '+loot.filter(o=>o.item.icon).length+' · Waypoint '+(nearby.length-loot.length)+' · показано '+found.length;
+  $('drops').replaceChildren(...found.map(o=>{
+    const line=document.createElement('div');
+    function add(tag,text){
+      const el=document.createElement(tag);el.textContent=text;line.append(el);
+    }
+    add('strong',o.displayName+(o.distance==null?'':' · '+o.distance.toFixed(1)+' кл.'));
+    add('code',o.item?.metadata||o.path);
+    if(o.item){
+      add('code',o.item.icon||'Иконка не прочитана');
+      add('small',o.item.status);
+    }
+    return line;
+  }));
+}
+$('search').oninput=items;
 async function poll(){
   try{
     const response=await fetch('/api/plugins',{cache:'no-store'});
@@ -55,6 +89,7 @@ async function poll(){
       options=data.plugins;card('signs','Переходы, NPC и прочее','The Mud Flats');card('loot','Лут','Chain Belt');
       $('save').textContent='Автосохранение';
     }
+    nearby=data.nearby||[];items();
     $('status').textContent=data.pluginStatus;
     const labels=data.labels,loot=labels.filter(l=>l.loot).length;
     $('counts').textContent='Подписи '+(labels.length-loot)+' · лут '+loot;

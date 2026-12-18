@@ -11,6 +11,8 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
     public const int Slot = 0x46421C0, Current = 0x10, Area = 0x218, Info = 0xC0, Character = 0x980;
     public sealed record Dot(string Path, XY? Grid)
     {
+        public GroundItem? Item { get; init; }
+        public string DisplayName => Item?.Display ?? Path.Split('/').Last();
         public string? Rarity { get; init; }
         public int? Hp { get; init; }
         public int? MaxHp { get; init; }
@@ -193,6 +195,8 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
                     {
                         entityPaths[entity] = path;
                         var dot = new Dot(path, ObjectGrid(entity, renderOffset));
+                        if (path.Contains("WorldItem", StringComparison.OrdinalIgnoreCase))
+                            dot = dot with { Item = ReadGroundItem(entity) };
                         objects.Add(path.StartsWith("Metadata/Monsters/", StringComparison.OrdinalIgnoreCase)
                             ? Monster(entity, dot) : dot);
                     }

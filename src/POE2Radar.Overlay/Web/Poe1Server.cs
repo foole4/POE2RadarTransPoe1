@@ -140,7 +140,16 @@ public sealed class Poe1Server : IDisposable
         switch (path)
         {
             case "/plugins": ApiServer.WriteHtml(ctx, PluginPage); break;
-            case "/api/plugins": Send(new { prefs.Plugins, view.PluginStatus, view.Labels }); break;
+            case "/api/plugins":
+                Send(new
+                {
+                    prefs.Plugins, view.PluginStatus, view.Labels,
+                    nearby = frame?.Objects.Where(o => o.Item != null || o.Path.Contains("Waypoint",StringComparison.OrdinalIgnoreCase))
+                        .Select(o => new { o.Path, o.DisplayName, o.Item,
+                            distance = o.Grid is { } p ? XY.Distance(frame.Grid,p) : (float?)null })
+                        .OrderBy(o => o.distance ?? float.MaxValue)
+                });
+                break;
             case "/": ApiServer.WriteHtml(ctx, Page); break;
             case "/api/landmarks": Send(new { catalog.Revision, catalog.Data }); break;
             case "/api/settings": Send(prefs); break;
@@ -155,7 +164,7 @@ public sealed class Poe1Server : IDisposable
                     exits = frame?.KnownExits.Select(d => new { d.Path, x = d.Grid?.X, y = d.Grid?.Y }),
                     objects = frame?.Objects.Select(d => new
                     {
-                        d.Path, d.Rarity, d.Hp, d.MaxHp, category = Poe1Settings.Category(d.Path), visible = prefs.Show(d),
+                        d.Path, d.Item, d.DisplayName, d.Rarity, d.Hp, d.MaxHp, category = Poe1Settings.Category(d.Path), visible = prefs.Show(d),
                         x = d.Grid?.X, y = d.Grid?.Y,
                         distance = d.Grid is { } p ? XY.Distance(p, frame.Grid) : (float?)null
                     })

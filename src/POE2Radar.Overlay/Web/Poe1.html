@@ -302,7 +302,7 @@ function list(){
   $('monsterStats').textContent='Всего '+monsters.length+' · редкость известна '+monsters.filter(o=>o.rarity).length+
     ' · здоровье известно '+monsters.filter(o=>o.hp!=null).length+' · трупов '+monsters.filter(o=>o.hp===0).length;
   const q=$('query').value.toLowerCase(),kind=$('kind').value;
-  const items=(frame?.objects||[]).filter(o=>($('hiddenRows').checked||shown(o))&&(!kind||o.category===kind)&&o.path.toLowerCase().includes(q))
+  const items=(frame?.objects||[]).filter(o=>($('hiddenRows').checked||shown(o))&&(!kind||o.category===kind)&&[o.path,o.displayName,o.item?.metadata,o.item?.icon].some(s=>s?.toLowerCase().includes(q)))
     .sort((a,b)=>(a.distance??Infinity)-(b.distance??Infinity));
   $('total').textContent=items.length;
   const fragment=document.createDocumentFragment();
@@ -311,7 +311,7 @@ function list(){
     if(!shown(o))row.style.opacity=.55;
     const type=o.category==='monster'?(o.hp===0?'Труп · ':'')+rarities[o.rarity??'Unknown']+
       (o.hp==null?' · HP ?':' · '+o.hp+'/'+o.maxHp):names[o.category];
-    const cells=[o.path.split('/').pop(),type,o.distance?.toFixed(1)??'—',o.x==null?'—':o.x.toFixed(1)+' / '+o.y.toFixed(1),o.path];
+    const cells=[o.displayName,o.item?'Лут':type,o.distance?.toFixed(1)??'—',o.x==null?'—':o.x.toFixed(1)+' / '+o.y.toFixed(1),[o.path,o.item?.metadata,o.item?.icon].filter(Boolean).join(' · ')];
     for(const text of cells)row.insertCell().textContent=text;
     row.cells[1].style.color=markerStyle(o).color;fragment.append(row);
   }

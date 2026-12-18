@@ -129,7 +129,7 @@ internal static class Poe1Radar
                             $"located={frame.Objects.Count(o => o.Grid != null)} gridVector=+0x{frame.GridOffset:X} " +
                             $"terrain={frame.Map?.Width ?? 0}x{frame.Map?.Height ?? 0} {live.Diagnostics} " +
                             $"route={frame.Route?.Status ?? "off"} exits={frame.Route?.Exits ?? 0} length={frame.Route?.Distance:F1} " +
-                            $"labels={plugins.Status} hp={frame.Objects.Count(o=>o.Hp!=null)} rarity={frame.Objects.Count(o=>o.Rarity!=null)} dead={frame.Objects.Count(o=>o.Hp==0)} tiles={frame.TileStatus} goals={frame.Routes.Count} ready={frame.Routes.Count(r => r.Points.Length > 0)}");
+                            $"items={frame.Objects.Count(o=>o.Item!=null)} bases={frame.Objects.Count(o=>o.Item?.BaseName!=null)} icons={frame.Objects.Count(o=>o.Item?.Icon!=null)} labels={plugins.Status} hp={frame.Objects.Count(o=>o.Hp!=null)} rarity={frame.Objects.Count(o=>o.Rarity!=null)} dead={frame.Objects.Count(o=>o.Hp==0)} tiles={frame.TileStatus} goals={frame.Routes.Count} ready={frame.Routes.Count(r => r.Points.Length > 0)}");
                         if (frame == null)
                         {
                             lastGoals = "";
@@ -296,7 +296,7 @@ internal static class Poe1Radar
                 brush.Color = Color(style);
                 rt.FillEllipse(new Ellipse(pixel, r, r), brush);
                 if (full && settings.Labels)
-                    rt.DrawText(Path.GetFileName(dot.Path), font, new Rect(pixel.X + r + 2, pixel.Y - 8, 180, 17),
+                    rt.DrawText(dot.DisplayName, font, new Rect(pixel.X + r + 2, pixel.Y - 8, 180, 17),
                         brush, DrawTextOptions.Clip);
             }
             var player = settings.Styles["player"];
@@ -331,7 +331,7 @@ internal static class Poe1Radar
             foreach (var dot in shown.OrderBy(o => o.Grid is { } p ? XY.DistanceSquared(p, f.Grid) : float.MaxValue).Take(y == 450 ? 4 : 3))
             {
                 var dist = dot.Grid is { } p ? $"{XY.Distance(p, f.Grid),4:F0}" : "   ?";
-                Label($"{dist}  {dot.Path.Split('/').Last()}", y, White);
+                Label($"{dist}  {dot.DisplayName}", y, White);
                 y += 18;
             }
         }
