@@ -64,6 +64,18 @@ summary{cursor:pointer;color:var(--gold);padding:10px 0}
 #ruleForm{padding:8px 14px;background:#141312;border:1px solid var(--line);border-radius:7px}
 #ruleForm input,#ruleForm select,#findRule{max-width:100%}
 #rules{max-height:460px;overflow:auto}
+.view{background-image:none;overflow:hidden}
+#map{touch-action:none;cursor:grab;user-select:none}
+.map.expanded,.map:fullscreen{position:fixed;inset:0;width:100%;height:100%;z-index:1000;border:0;border-radius:0}
+.map:is(.expanded,:fullscreen) .view{min-height:100px}
+.map:is(.expanded,:fullscreen) #legend{display:none}
+.mapTools{padding-top:0;gap:9px}
+#pick{position:absolute;right:12px;top:12px;width:min(340px,calc(100% - 24px));max-height:calc(100% - 24px);overflow:auto;background:#151514f5;padding:14px;border:1px solid var(--gold);border-radius:8px;box-shadow:0 5px 24px #0008}
+#pickPath{display:block;overflow-wrap:anywhere;margin:12px 0}
+#pickName{width:100%;font:inherit;padding:8px;background:#121110;border:1px solid var(--line);border-radius:5px}
+#pick .row{justify-content:space-between;flex-wrap:wrap}
+#pickStatus,#gridHint{color:var(--gold)}
+#pickFields .row{margin-top:10px}
 </style>
 </head>
 <body>
@@ -75,10 +87,23 @@ summary{cursor:pointer;color:var(--gold);padding:10px 0}
 <div class="hero"><div><div class="tag" id="areaCode">Локация</div><h1 id="area">Ожидание персонажа</h1></div>
 <div class="stats"><div><small>Позиция X / Y</small><b id="pos">—</b></div><div><small>Сетка</small><b id="grid">—</b></div><div><small>С координатами</small><b id="located">—</b></div></div></div>
 <div class="layout">
-<section class="map">
+<section class="map" id="mapBox">
 <div class="toolbar"><h2>Карта</h2><div class="row"><button id="near" class="active">Вокруг игрока</button><button id="all">Вся зона</button></div></div>
-<div class="view"><canvas id="map" aria-label="Карта проходимости и метки объектов"></canvas><div id="empty"></div></div>
-<div class="toolbar"><span class="hint">Цели и маршруты — под картой</span><span id="routeStatus" style="color:var(--gold)"></span></div>
+<div class="toolbar mapTools">
+<label>Сетка <select id="stepGrid"><option value="0">Выкл.</option><option value="10">10 × 10</option><option value="1">1 × 1</option></select></label>
+<label><input type="checkbox" id="showParts"> Все тайлы</label>
+<small id="gridHint"></small><button id="fullMap">На весь экран</button></div>
+<div class="view"><canvas id="map" aria-label="Карта проходимости и метки объектов"></canvas><div id="empty"></div>
+<form id="pick" hidden>
+<div class="row"><small id="pickInfo"></small><button type="button" id="pickClose" aria-label="Закрыть">×</button></div>
+<code id="pickPath"></code>
+<div id="pickFields">
+<input id="pickName" required maxlength="48" aria-label="Название цели">
+<div class="row"><select id="pickScope" aria-label="Область"><option value="current">Эта локация</option><option value="global">Все локации</option></select>
+<button id="pickSave" class="active">Добавить цель</button></div>
+<small>Правило действует для всех совпадений пути.</small></div>
+<small id="pickStatus" role="status"></small></form></div>
+<div class="toolbar"><span id="mapPosition" class="hint"></span><span id="routeStatus" style="color:var(--gold)"></span></div>
 <div class="key" id="legend"></div>
 </section>
 <section>
@@ -108,7 +133,7 @@ summary{cursor:pointer;color:var(--gold);padding:10px 0}
 <label><input type="checkbox" data-key="bosses">Боссы</label>
 </div>
 <div id="targets" class="key"></div>
-<p class="hint">Нажмите «Выход ?», чтобы подставить тайл в форму. Знак «?» означает предположение по имени файла. Фиолетовый маркер может обозначать также портал или путевую точку.</p>
+<p class="hint">Нажмите «Выход №1 ?», чтобы подставить тайл в форму. Знак «?» означает предположение по имени файла. Фиолетовый маркер может обозначать также портал или путевую точку.</p>
 <details><summary id="exitSummary">Тайлы у выходов</summary>
 <p class="hint">Для каждого выхода показано до пяти ближайших разных путей. Расстояния отсчитываются от выхода. Близость не гарантирует связь с дверью. Кнопка «В справочник» заполнит форму для текущей зоны. Проверьте белые кольца и нажмите «Добавить».</p>
 <div id="exitChoices"></div></details>
@@ -262,9 +287,12 @@ function closestPart(tile,point){
 }
 let exitKey='';
 function exitCandidates(){
-  const exits=[...(frame.exits||[])];
+  const exits=(frame.exits||[]).map(e=>{
+    const goal=frame.routes?.find(g=>g.source==='object'&&g.x===Math.floor(e.x)&&g.y===Math.floor(e.y));
+    return {...e,label:goal?.label,color:goal?.color};
+  });
   for(const g of frame.routes||[]){
-    if(g.kind==='exit'&&g.source==='tile')exits.push({x:g.x,y:g.y,path:g.path,guess:true});
+    if(g.kind==='exit'&&g.source==='tile')exits.push({x:g.x,y:g.y,path:g.path,guess:true,label:g.label,color:g.color});
   }
   const key=JSON.stringify([tileKey,exits]);
   if(exitKey===key)return;
@@ -277,9 +305,10 @@ function exitCandidates(){
   exits.sort((a,b)=>Math.hypot(a.x-frame.x,a.y-frame.y)-Math.hypot(b.x-frame.x,b.y-frame.y));
   for(const exit of exits){
     const group=document.createElement('details'),title=document.createElement('summary');
-    title.textContent=(exit.guess?'Выход ? · по имени тайла':'Переход · объект')+
+    title.textContent=(exit.guess?exit.label+' · по имени тайла':(exit.label||'Переход')+' · объект')+
       ' · '+exit.x.toFixed(1)+' / '+exit.y.toFixed(1)+' · '+exit.path.split('/').pop();
     title.title=exit.path;
+    if(exit.color)title.style.color=exit.color;
     group.append(title);
     const byPath=new Map();
     for(const t of tiles){
@@ -393,7 +422,7 @@ async function commit(zone,index,entry,newZone=zone){
     book=await response.json();
     clearForm();
     if(entry)$('filterZone').value='all';
-    $('findRule').value='';rules();bookStatus('Справочник сохранён');
+    $('findRule').value='';rules();bookStatus('Справочник сохранён');return true;
   }catch{bookStatus('Сохранить не удалось. Проверьте данные и соединение.',true)}
   finally{saving=false;$('ruleForm').inert=$('rules').inert=false}
 }
@@ -465,7 +494,7 @@ $('ruleForm').onsubmit=e=>{
 };
 get('/api/landmarks').then(data=>{book=data;rules();bookStatus('Автозагрузка при входе в зону')})
   .catch(()=>bookStatus('Справочник недоступен',true));
-const routeColor=kind=>kind==='boss'?'#ff6073':kind==='custom'?'#56fad5':'#ffbf4c';
+const routeColor=route=>route.color||'#ffbf4c';
 function goals(){
   const messages={unreachable:'нет пути',planning:'поиск пути',arrived:'на месте',offGrid:'вне сетки'};
   $('targets').replaceChildren();
@@ -477,7 +506,7 @@ function goals(){
     const detail=messages[goal.status]||Math.round(goal.distance)+' кл.';
     function option(path,isTile,text){
       const btn=document.createElement('button'),caption=document.createElement('code');
-      btn.type='button';btn.textContent=text;btn.style.color=routeColor(goal.kind);
+      btn.type='button';btn.textContent=text;btn.style.color=routeColor(goal);
       btn.onclick=()=>chooseSource(path,isTile,label);
       caption.textContent=path;
       row.append(btn,caption);
@@ -508,19 +537,181 @@ function goals(){
   exitCandidates();catalog();rules();
 }
 
+// Web map camera. World coordinates are independent of the game overlay calibration.
+const mapCanvas=$('map'),mapBox=$('mapBox'),parts=new Map();
+let camera=null,viewTransform=null,drag=null,selected=null,mapZone='',cursor=null;
+function resetCamera(){
+  camera=drag=null;
+  $('all').classList.toggle('active',overview);
+  $('near').classList.toggle('active',!overview);
+  mapCanvas.style.cursor='grab';
+}
+function fixCamera(x,y,scale){
+  camera={x,y,scale};
+  $('near').classList.remove('active');$('all').classList.remove('active');
+  paint();
+}
+function position(e){
+  const r=mapCanvas.getBoundingClientRect();
+  return [e.clientX-r.left,e.clientY-r.top];
+}
+mapCanvas.addEventListener('wheel',e=>{
+  if(!viewTransform||drag)return;
+  e.preventDefault();
+  const {world,x,y,scale}=viewTransform;
+  const p=world(...position(e)),next=Math.min(96,Math.max(.025,scale*Math.pow(1.2,-Math.sign(e.deltaY))));
+  fixCamera(p.x+(x-p.x)*scale/next,p.y+(y-p.y)*scale/next,next);
+},{passive:false});
+mapCanvas.onpointerdown=e=>{
+  if(e.button!==0||!viewTransform||drag)return;
+  mapCanvas.setPointerCapture(e.pointerId);
+  drag={id:e.pointerId,start:position(e),view:viewTransform,moved:false};
+  mapCanvas.style.cursor='grabbing';
+};
+mapCanvas.onpointermove=e=>{
+  cursor=position(e);
+  if(!drag||drag.id!==e.pointerId){showCoordinates();return}
+  const {view,start}=drag;
+  if(!drag.moved&&Math.hypot(cursor[0]-start[0],cursor[1]-start[1])<4)return;
+  drag.moved=true;
+  const p=view.world(...start),q=view.world(...cursor);
+  fixCamera(view.x+p.x-q.x,view.y+p.y-q.y,view.scale);
+};
+mapCanvas.onpointerleave=()=>{cursor=null;showCoordinates()};
+mapCanvas.onlostpointercapture=()=>{drag=null;mapCanvas.style.cursor='grab'};
+mapCanvas.onpointerup=e=>{
+  if(drag?.id!==e.pointerId)return;
+  const {moved,view,start}=drag;
+  drag=null;
+  if(moved||saving)return;
+  const p=view.world(...start),part=partAt(p);
+  selected=part;
+  $('pick').hidden=false;
+  $('pickFields').hidden=!part;
+  $('pickScope').value='current';
+  $('pickStatus').textContent='';
+  $('pickPath').textContent=part?part.path:'В этой точке нет прочитанного тайла';
+  $('pickInfo').textContent='X '+Math.floor(p.x)+' · Y '+Math.floor(p.y);
+  if(part){
+    const count=tiles.filter(t=>t.path===part.path).length;
+    $('pickInfo').textContent+=' · групп с этим путём '+count;
+    $('pickName').value=part.path.split('/').pop().replace(/\.tdt$/i,'').slice(0,48);
+  }
+  paint();
+};
+function closePick(){selected=null;$('pick').hidden=true;paint()}
+$('pickClose').onclick=closePick;
+$('pick').onsubmit=async e=>{
+  e.preventDefault();
+  const label=$('pickName').value.trim();
+  if(!selected||!book||!frame?.code||saving||!label)return;
+  if(editing&&!confirm('Завершить редактирование без сохранения и добавить тайл?'))return;
+  const zone=$('pickScope').value==='global'?'*':frame.code;
+  const choice=selected;
+  $('pickStatus').textContent='Сохранение…';
+  $('pickSave').disabled=true;
+  const ok=await commit(null,null,{source:'tile',match:'exact',pattern:choice.path,label,kind:'custom'},zone);
+  $('pickSave').disabled=false;
+  if(choice===selected){
+    $('pickStatus').textContent=$('bookStatus').textContent;
+    if(ok)$('pickFields').hidden=true;
+  }
+};
+function partAt(p){return parts.get(Math.floor(p.x/23)+','+Math.floor(p.y/23))}
+function showCoordinates(){
+  const p=cursor&&viewTransform?.world(...cursor);
+  $('mapPosition').textContent=p?'X '+Math.floor(p.x)+' · Y '+Math.floor(p.y):'Колесо — масштаб · ЛКМ — движение или выбор';
+}
+function fullChanged(){
+  const full=document.fullscreenElement===mapBox||mapBox.classList.contains('expanded');
+  $('fullMap').textContent=full?'Свернуть':'На весь экран';
+  paint();
+}
+$('fullMap').onclick=async()=>{
+  if(document.fullscreenElement===mapBox)return document.exitFullscreen();
+  if(mapBox.classList.contains('expanded'))mapBox.classList.remove('expanded');
+  else try{await mapBox.requestFullscreen()}catch{mapBox.classList.add('expanded')}
+  fullChanged();
+};
+document.addEventListener('fullscreenchange',fullChanged);
+window.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){mapBox.classList.remove('expanded');closePick();fullChanged()}
+});
+new ResizeObserver(()=>paint()).observe(mapCanvas);
+$('showParts').onchange=paint;
+$('stepGrid').onchange=()=>{
+  const step=Number($('stepGrid').value);
+  if(step&&viewTransform&&viewTransform.scale*step<3)
+    fixCamera(viewTransform.x,viewTransform.y,5/step);
+  else paint();
+};
+function drawLayers(ctx,project,w,h){
+  const {world,scale}=viewTransform;
+  const corners=[world(0,0),world(w,0),world(0,h),world(w,h)];
+  const bounds=(axis,max)=>[Math.max(0,Math.min(...corners.map(p=>p[axis]))),
+    Math.min(max,Math.max(...corners.map(p=>p[axis])))];
+  const [left,right]=bounds('x',frame.width),[top,bottom]=bounds('y',frame.height);
+  const step=Number($('stepGrid').value);
+  ctx.save();
+  $('gridHint').textContent=step&&scale*step<3?'Приблизьте для сетки '+step+' × '+step:'';
+  if(step&&scale*step>=3){
+    ctx.lineWidth=1;ctx.font='11px Consolas, monospace';
+    for(const axis of ['x','y']){
+      const horizontal=axis==='x',lo=horizontal?left:top,hi=horizontal?right:bottom;
+      const point=(v,k)=>horizontal?project(v,k):project(k,v);
+      const center=horizontal?viewTransform.y:viewTransform.x;
+      const labelStep=step*Math.max(1,Math.ceil(64/(step*scale)));
+      for(let i=Math.ceil(lo/step)*step;i<=hi;i+=step){
+        ctx.strokeStyle=i%10===0?'#d4e7ff55':'#d4e7ff24';
+        ctx.beginPath();ctx.moveTo(...point(i,horizontal?top:left));ctx.lineTo(...point(i,horizontal?bottom:right));ctx.stroke();
+        if(i%labelStep===0){
+          const [u,v]=point(i,center);
+          ctx.fillStyle='#e5f1ff';ctx.fillText(axis+i,u+3,v+(horizontal?-6:12));
+        }
+      }
+    }
+  }
+  function diamond(part){
+    const x=part.x-11.5,y=part.y-11.5;
+    ctx.beginPath();ctx.moveTo(...project(x,y));ctx.lineTo(...project(x+23,y));
+    ctx.lineTo(...project(x+23,y+23));ctx.lineTo(...project(x,y+23));ctx.closePath();
+  }
+  if($('showParts').checked){
+    ctx.strokeStyle='#ffce7899';ctx.lineWidth=1;ctx.textAlign='center';ctx.font='11px Segoe UI';
+    for(const part of parts.values()){
+      if(part.x<left-12||part.x>right+12||part.y<top-12||part.y>bottom+12)continue;
+      diamond(part);ctx.stroke();
+      if(scale>=4){
+        ctx.fillStyle='#ffe1a5';
+        ctx.fillText(part.path.split('/').pop().replace(/\.tdt$/i,''),...project(part.x,part.y),scale*24);
+      }
+    }
+  }
+  if(selected){
+    diamond(selected);ctx.fillStyle='#64ffe635';ctx.fill();ctx.lineWidth=2;ctx.strokeStyle='#72ffe6';ctx.stroke();
+  }
+  ctx.restore();
+}
 function paint(){
   const canvas=$('map'),ctx=canvas.getContext('2d'),w=canvas.clientWidth,h=canvas.clientHeight,dpr=devicePixelRatio;
   canvas.width=w*dpr;canvas.height=h*dpr;ctx.scale(dpr,dpr);
-  if(!frame?.code||!settings){$('routeStatus').textContent='';return}
+  if(!frame?.code||!settings){viewTransform=null;$('pick').hidden=true;selected=null;$('routeStatus').textContent='';return}
   const a=Math.cos(38.7*Math.PI/180),b=Math.sin(38.7*Math.PI/180);
   const fit=overview&&frame.width;
-  const scale=fit?Math.min((w-30)/a,(h-30)/b)/(frame.width+frame.height):settings.panelScale;
-  const x=fit?frame.width/2:frame.x,y=fit?frame.height/2:frame.y;
+  const scale=camera?.scale??(fit?Math.max(.001,Math.min((w-30)/a,(h-30)/b)/(frame.width+frame.height)):settings.panelScale);
+  const x=camera?.x??(fit?frame.width/2:frame.x),y=camera?.y??(fit?frame.height/2:frame.y);
+  const world=(px,py)=>{
+    const u=(px-w/2)/(2*a*scale),v=(py-h/2)/(2*b*scale);
+    return {x:x+u-v,y:y-u-v};
+  };
+  viewTransform={world,x,y,scale};
+  showCoordinates();
   const project=(u,v)=>[w/2+(u-x-v+y)*a*scale,h/2-(u-x+v-y)*b*scale];
   if(terrain&&settings.terrain){
     ctx.save();ctx.transform(a*scale,-b*scale,-a*scale,-b*scale,...project(0,0));
     ctx.drawImage(terrain,0,0);ctx.restore();
   }
+  if(frame.width)drawLayers(ctx,project,w,h);
   const route=settings.exitRoute && !settings.allExits ? frame.route : null;
   const messages={noMap:'Ожидание сетки',offGrid:'Игрок вне сетки',planning:'Поиск пути…',
     searching:'Выходы пока не найдены',unreachable:'Нет доступного пути',arrived:'Вы у выхода'};
@@ -532,11 +723,11 @@ function paint(){
     for(const cell of route.points.slice(1))ctx.lineTo(...project(cell.x+.5,cell.y+.5));
     ctx.lineJoin='round';ctx.lineCap='round';
     ctx.lineWidth=5;ctx.strokeStyle='#100e0acc';ctx.stroke();
-    ctx.lineWidth=2.5;ctx.strokeStyle=routeColor(route.kind);ctx.stroke();
+    ctx.lineWidth=2.5;ctx.strokeStyle=routeColor(route);ctx.stroke();
     const end=route.points.at(-1);
     const [px,py]=project(end.x+.5,end.y+.5);
     ctx.beginPath();ctx.arc(px,py,10,0,Math.PI*2);ctx.stroke();
-    ctx.font='bold 13px Segoe UI, sans-serif';ctx.fillStyle=routeColor(route.kind);
+    ctx.font='bold 13px Segoe UI, sans-serif';ctx.fillStyle=routeColor(route);
     ctx.strokeStyle='#100e0a';ctx.lineWidth=3;
     ctx.strokeText(route.label||'Выход',px+12,py-5);ctx.fillText(route.label||'Выход',px+12,py-5);
   }
@@ -564,10 +755,17 @@ async function poll(){
   try{
     frame=await get('/state');
     const id=frame.session+'-'+frame.generation;
+    if(id!==mapZone){
+      mapZone=id;resetCamera();selected=null;$('pick').hidden=true;parts.clear();
+    }
     const newKey=id+'-'+frame.tileCount;
     if(tileKey!==newKey){
       tiles=[];
       if(frame.tileCount)tiles=await get('/api/tiles?id='+encodeURIComponent(id));
+      parts.clear();
+      for(const t of tiles)for(const p of t.parts??[t]){
+        parts.set(Math.floor(p.x/23)+','+Math.floor(p.y/23),{x:p.x,y:p.y,path:t.path});
+      }
       tileKey=newKey;
     }
     goals();
@@ -604,7 +802,7 @@ async function poll(){
 for(const [key,name] of Object.entries(names))if(key!=='player')$('kind').add(new Option(name,key));
 for(const id of ['query','kind','hiddenRows'])$(id).oninput=list;
 for(const id of ['near','all'])$(id).onclick=()=>{
-  overview=id==='all';$('all').classList.toggle('active',overview);$('near').classList.toggle('active',!overview);paint();
+  overview=id==='all';resetCamera();paint();
 };
 document.querySelectorAll('[data-pane]').forEach(btn=>btn.onclick=()=>{
   document.querySelectorAll('[data-pane]').forEach(b=>{b.classList.toggle('active',b===btn);$(b.dataset.pane).hidden=b!==btn});

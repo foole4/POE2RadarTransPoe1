@@ -14,7 +14,7 @@ public sealed record GoalRule(string Zone, bool Tile, string Pattern, string Lab
     }
 }
 public sealed record GoalRoute(string Label, string Kind, string Source, int X, int Y, string Status,
-    float Distance, PathCell[] Points, string Path, string? NearbyTile);
+    float Distance, PathCell[] Points, string Path, string? NearbyTile, string Color = "#ffbf4c");
 
 /// <summary>Resolve rules against this instance. Persist only paths and area codes, never coordinates.</summary>
 public sealed class Poe1Goals
@@ -27,7 +27,15 @@ public sealed class Poe1Goals
     public Poe1Live.Dot[] Exits => knownExits.Values.ToArray();
     uint generation;
     Poe2Live.TerrainData? terrain;
-    const int MaxRoutes = 32;
+    // Reserve gold for the independent nearest-exit route.
+    static readonly string[] Palette = [
+        "#59f3cc", "#ff6479", "#75acff", "#f3ef58", "#d990ff", "#69e853", "#ff9151", "#5de5ff",
+        "#ff78cd", "#c0ee61", "#a699ff", "#ffb7a1", "#43d994", "#f768ff", "#78d4ff", "#fff69f",
+        "#ff5060", "#97ffda", "#8998ff", "#ff9984", "#99ed44", "#dbbaff", "#40c4ef", "#ff9ecc",
+        "#c8ffa8", "#fa8253", "#65ffff", "#c979ff", "#ffd78c", "#60f080", "#ffa5ff", "#bcdbff"
+    ];
+    readonly Dictionary<PathCell, string> colors = [];
+    readonly Dictionary<PathCell, int> exitNumbers = [];
 
     public static string? Guess(string path, bool tile)
     {
@@ -49,6 +57,8 @@ public sealed class Poe1Goals
             terrain = frame.Map;
             knownExits.Clear();
             fields.Clear();
+            colors.Clear();
+            exitNumbers.Clear();
             tileKey = null;
         }
         if (terrain == null) return [];
@@ -87,7 +97,11 @@ public sealed class Poe1Goals
             .Where(t => t.Source != "tile" || t.Kind == "custom" || !targets.Any(o =>
                 o.Source == "object" && o.Kind == t.Kind && Math.Abs(o.Cell.X-t.Cell.X) <= 16 &&
                 Math.Abs(o.Cell.Y-t.Cell.Y) <= 16))
-            .DistinctBy(t => t.Cell).Take(MaxRoutes).ToArray();
+            .DistinctBy(t => t.Cell).Take(Palette.Length).ToArray();
+        var activeCells = chosen.Select(t => t.Cell).ToHashSet();
+        foreach (var old in colors.Keys.Where(c => !activeCells.Contains(c)).ToArray()) colors.Remove(old);
+        foreach (var cell in chosen.Select(t => t.Cell))
+            if (!colors.ContainsKey(cell)) colors[cell] = Palette.First(c => !colors.ContainsValue(c));
         var keys = chosen.Select(t => (t.Cell, t.Source == "tile")).ToHashSet();
         foreach (var old in fields.Keys.Where(k => !keys.Contains(k)).ToArray()) fields.Remove(old);
         var result = new List<GoalRoute>();
@@ -112,7 +126,17 @@ public sealed class Poe1Goals
                     .Select(o => o.Path).FirstOrDefault();
                 nearby = candidate;
             }
-            result.Add(new(t.Label, t.Kind, t.Source, t.Cell.X, t.Cell.Y, state, distance, points, t.Path, nearby));
+            var label = t.Label;
+            if (t.Kind == "exit")
+            {
+                if (!exitNumbers.TryGetValue(t.Cell, out int number))
+                {
+                    number = exitNumbers.Count + 1;
+                    exitNumbers.Add(t.Cell, number);
+                }
+                label = $"Выход №{number}" + (tile ? " ?" : "");
+            }
+            result.Add(new(label, t.Kind, t.Source, t.Cell.X, t.Cell.Y, state, distance, points, t.Path, nearby, colors[t.Cell]));
         }
         return result;
     }

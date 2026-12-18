@@ -192,9 +192,10 @@ internal static class Poe1Radar
             window.RenderTarget.DrawText(text, font, new Rect(32, y, 320, 19), brush, DrawTextOptions.Clip);
         }
 
-        static Color4 Color(Poe1Style style)
+        static Color4 Color(Poe1Style style) => Color(style.Color);
+        static Color4 Color(string hex)
         {
-            int rgb = Convert.ToInt32(style.Color[1..], 16);
+            int rgb = Convert.ToInt32(hex[1..], 16);
             return new((rgb >> 16) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f, 1f);
         }
 
@@ -258,12 +259,7 @@ internal static class Poe1Radar
             }
             if (f.Route != null) DrawRoute(f.Route.Points, Gold, "Exit");
             foreach (var goal in f.Routes)
-                DrawRoute(goal.Points, goal.Kind switch
-                {
-                    "boss" => new Color4(1f, .37f, .45f, 1f),
-                    "custom" => Mint,
-                    _ => Gold
-                }, goal.Label);
+                DrawRoute(goal.Points, Color(goal.Color), goal.Label);
             var shown = f.Objects.Where(o => settings.Show(o.Path)).ToList();
             foreach (var dot in shown)
             {
