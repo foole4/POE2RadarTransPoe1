@@ -34,7 +34,7 @@ input[type=number]{width:85px}#styles,.grid{display:grid;gap:10px;grid-template-
 <details><summary>Рамки в игре и калибровка</summary>
 <p>Галочка включает рамки группы. Справа — цвет и толщина в пикселях. Подсветка панелей не участвует в F6 и F7.</p>
 <div id="styles"></div>
-<p>Для Atlas включите «Узлы карты» и окно Atlas. <label>Масштаб полотна, % <input type="number" id="atlasZoom" min="25" max="150" step="1"></label></p>
+<p><label><input id="atlasNodes" type="checkbox"> Узлы Atlas / Map Device</label> · требуется галочка окна Atlas. <label>Масштаб полотна, % <input type="number" id="atlasZoom" min="25" max="150" step="1"></label></p>
 <p>Окна с подсветкой</p><div class="row" id="windowList"></div>
 <hr><div class="row"><label>Позиции <select id="absolute"><option value="0">От родителя</option><option value="1">От окна игры</option></select></label>
 <label>Поле видимости <select id="flags"></select></label></div>
@@ -46,8 +46,10 @@ input[type=number]{width:85px}#styles,.grid{display:grid;gap:10px;grid-template-
 <select id="visibility"><option value="">Любая видимость</option><option value="true">IsVisible True</option><option value="false">IsVisible False</option><option value="?">Неизвестно</option></select>
 <input type="search" placeholder="Имя, гем, путь, Metadata…" id="search"></div>
 <details><summary>Свойства предметов · импорт DevTree</summary>
-<p>Необязательно. Используйте глубокий дамп той же игровой сессии без Hide Addresses. Сопоставление по адресу и пути не гарантирует совпадения после замены предмета. Файл читается только в браузере. Данные сбрасываются при смене снимка.</p>
-<input type="file" accept=".json" id="deep" disabled><small id="import"></small></details>
+<p>Необязательно. Используйте глубокий дамп той же игровой сессии без Hide Addresses. Сопоставление по адресу и пути не гарантирует совпадения после замены предмета. Файл читается только в браузере. Свойства из дампа могут устареть. Обновите дамп после изменения предметов.</p>
+<label><input type="checkbox" id="autoDeep"> Автоматически загружать свежий poe1-exileapi-deep из «Загрузок»</label>
+<p>Проверяются пять последних файлов до 32 МиБ. Совпадение проверяется по адресу персонажа, адресу предмета и Metadata.</p>
+<button id="forget">Сбросить и отключить</button> <input type="file" accept=".json" id="deep" disabled><small id="import"></small></details>
 <small>Наведите курсор для просмотра. Нажмите для подробностей и добавления текста из игры.</small>
 <div id="tip" hidden></div><dialog id="card"><button style="float:right" onclick="this.closest('dialog').close()">Закрыть</button><div id="full"></div>
 <p>Скопируйте описание в игре через Ctrl+C над предметом. Вставьте его сюда для текущего снимка. Чтобы снимок сохранился при возврате в игру, заранее нажмите «Пауза просмотра».</p>
@@ -58,7 +60,7 @@ input[type=number]{width:85px}#styles,.grid{display:grid;gap:10px;grid-template-
 <script>
 const $=s=>document.getElementById(s), el=(tag,text,cls)=>{let e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
 let options,snap,paused=false,mode='items',page=0,serial=0,queue=Promise.resolve(),lastTime='';
-const kinds={panel:'Окна',slot:'Слоты',item:'Предметы',text:'Тексты',tab:'Вкладки',subtab:'Подвкладки',switch:'Переключатели',map:'Узлы карты',page:'Содержимое вкладок',node:'Другие элементы'};
+const kinds={panel:'Окна',slot:'Слоты',item:'Предметы',text:'Тексты',tab:'Вкладки',subtab:'Подвкладки',switch:'Переключатели',map:'Waypoint · цвет и толщина также для Atlas',page:'Содержимое вкладок',node:'Другие элементы'};
 const panels=['Inventory','Stash','Guild Stash','NPC','Rewards','Purchase','Atlas','Waypoint','League','Affinities','Skills'];
 const hex=x=>'0x'+x.toString(16).toUpperCase(),vis=v=>v==null?'?':v?'True':'False',tone=v=>v==null?'unknown':v?'yes':'no';
 function save(){
@@ -71,7 +73,10 @@ function save(){
  }catch{if(id===serial)$('save').textContent='Не удалось сохранить настройки'}});
 }
 function init(data){
- options=data;$('save').textContent='Подключено';
+ options=data;
+ $('autoDeep').checked=data.autoDeep;$('atlasNodes').checked=data.atlasNodes;
+ $('atlasNodes').onchange=()=>{options.atlasNodes=$('atlasNodes').checked;save()};
+ $('save').textContent='Подключено';
  for(const p of panels){
   $('panel').add(new Option(p,p));
   const label=el('label'),box=el('input');box.type='checkbox';box.checked=!options.muted.includes(p);
@@ -132,7 +137,7 @@ function describe(n){
    info.append(el('small',group));
    for(const m of mods){
     const f=m?.fields;if(!f)continue;
-    info.append(el('div',f.Translation||[f.DisplayName||f.Name||f.RawName,...[f.Value1,f.Value2,f.Value3,f.Value4].filter(v=>v!=null)].join(' '),'yes'))
+    info.append(el('div',f.Translation||[f.RawName||f.Name||f.DisplayName,...[f.Value1,f.Value2,f.Value3,f.Value4].filter(v=>v!=null)].join(' '),'yes'))
    }
   }
  }else if(!note)info.append(el('small','Модификаторы не прочитаны. Нажмите, чтобы добавить текст предмета.'));
@@ -140,22 +145,86 @@ function describe(n){
  info.append(el('code',it.path));if(it.icon)info.append(el('code',it.icon));
  return info
 }
+let imported=null,autoAt=0;
+function useDump(data){
+ if(!snap?.playerRef||snap.playerRef!==data.player)throw Error('Дамп другого персонажа или сеанса');
+ imported=data;details=data.details;reportDump();render()
+}
+function reportDump(){
+ if(!imported){$('import').textContent='';return}
+ const count=snap.nodes.filter(n=>n.item&&details[n.item.instance]?.path===n.item.path).length;
+ $('import').textContent='Снимок '+new Date(imported.started).toLocaleString()+' · совпало предметов '+count+(imported.truncated?' · выгрузка ограничена':'')
+}
+function forgetDump(){
+ imported=null;details={};reportDump();render()
+}
+$('autoDeep').onchange=()=>{
+ options.autoDeep=$('autoDeep').checked;autoAt=0;save();
+ if(!options.autoDeep)forgetDump()
+};
+$('forget').onclick=()=>{$('autoDeep').checked=false;$('autoDeep').onchange()};
+async function autoLoad(){
+ if(!options?.autoDeep||!snap?.playerRef||Date.now()<autoAt||$('card').open)return;
+ autoAt=Date.now()+4500;
+ const rev=imported?.revision||'';
+ try{
+  const r=await fetch('/api/panels/deep?revision='+encodeURIComponent(rev),{cache:'no-store',headers:{'X-Poe1-Panel':'1'}});
+  if(!r.ok)throw Error('Автоимпорт недоступен');
+  const result=await r.json();
+  if(!options.autoDeep||result.unchanged||$('card').open)return;
+  if(result.status){if(!imported)$('import').textContent=result.status;return}
+  useDump(result)
+ }catch(err){$('import').textContent=err.message}
+}
 $('deep').onchange=async e=>{
  const file=e.target.files[0];if(!file||!snap)return;
- const current=snap;
  try{
   const data=JSON.parse(await file.text());
   if(data.schema!=='poe1-deep/1'||!data.panels?.details)throw Error('Нужен JSON Save deep dump');
   if(data.panels.hidden)throw Error('При Hide Addresses сопоставление недоступно');
-  if(!current.playerRef||data.panels.player!==current.playerRef)throw Error('Адрес персонажа изменился. Нужен дамп текущей сессии.');
-  if(current!==snap)throw Error('Снимок сменился. Поставьте просмотр на паузу.');
-  const found=current.nodes.filter(n=>n.item&&data.panels.details[n.item.instance]?.path===n.item.path);
-  details=Object.fromEntries(found.map(n=>[n.item.instance,data.panels.details[n.item.instance]]));
-  $('import').textContent='Совпало предметов · '+found.length+' · '+data.panels.started+(data.panels.truncated?' · выгрузка ограничена':'');
-  render()
+  useDump(data.panels)
  }catch(err){$('import').textContent=err.message}
  e.target.value=''
 };
+function showTabs(all,p,q,v){
+ const container=$('layouts');
+ for(const name of ['Stash','Guild Stash','Purchase']){
+  if(p&&p!==name)continue;
+  const nodes=all.filter(n=>n.panel===name);
+  const catalog=(name==='Stash'?imported?.tabs:name==='Guild Stash'?imported?.guildTabs:null)||[];
+  const entries=catalog.filter(t=>t&&!t.IsHidden&&t.Name?.trim()).sort((a,b)=>a.VisibleIndex-b.VisibleIndex);
+  const pages=nodes.filter(n=>n.kind==='page').sort((a,b)=>a.path.localeCompare(b.path,'en',{numeric:true}));
+  if(!entries.length&&!pages.length)continue;
+  const card=el('section');card.append(el('strong',name));
+  const grid=el('div',null,'grid');
+  for(const n of pages){
+   if(v&&vis(n.isVisible).toLowerCase()!==v)continue;
+   const path=n.path.split('/'),id=+path.at(-1),nested=path.length>6;
+   const prefix=name==='Purchase'?'8/0/':nested?path.slice(0,8).join('/')+'/0/':'2/0/0/1/4/2/';
+   const label=nodes.find(x=>(x.path+'/').startsWith(prefix+id+'/')&&x.text)?.text;
+   const title=(nested?'Вкладка '+(+path[5]+1)+' → подвкладка ':'Вкладка ')+(id+1)+(label?' · '+label:'');
+   if(q&&!title.toLowerCase().includes(q))continue;
+   const row=el('article');
+   row.append(el('b',title),el('small',n.isVisible==null?'Видимость неизвестна':n.isVisible?'Открыта':'Скрыта',tone(n.isVisible)));
+   if(n.isVisible){
+    const items=nodes.filter(x=>x.item&&x.path.startsWith(n.path+'/'));
+    row.append(el('div','Найдено предметов · '+items.length))
+   }
+   grid.append(row)
+  }
+  card.append(grid);
+  if(entries.length&&!v){
+   card.append(el('p','Каталог DevTree · '+entries.length+' · порядок VisibleIndex, включая содержимое папок'));
+   const list=el('div',null,'row');
+   for(const t of entries){
+    const label=t.Name+' · '+t.TabType+(t.RemoveOnly?' · только выдача':'');
+    if(!q||label.toLowerCase().includes(q))list.append(el('span',label,t.TabType==='Folder'?'yes':''))
+   }
+   card.append(list)
+  }
+  container.append(card)
+ }
+}
 const tip=$('tip');
 function hide(){tip.hidden=true}
 function show(button,n){
@@ -225,17 +294,10 @@ function render(){
  if(mode==='gear')rows=rows.filter(n=>n.item||!rows.some(o=>o.slot===n.slot&&o.item));
  if(mode==='items'||mode==='gear')layouts(rows);
  if(mode==='tabs'){
-  rows.sort((a,b)=>a.panel.localeCompare(b.panel)||a.y-b.y||a.x-b.x);
-  for(const name of ['Stash','Guild Stash','Purchase']){
-   const group=rows.filter(n=>n.panel===name&&n.isVisible);
-   if(!group.length)continue;
-   const card=el('article');card.append(el('strong',name));
-   for(const kind of ['tab','subtab','switch','page']){
-    const cells=group.filter(n=>n.kind===kind&&(kind==='page'||n.text));
-    if(cells.length)card.append(el('p',kinds[kind]+' · '+cells.map(n=>n.text||n.path).join('  /  ')))
-   }
-   $('layouts').append(card)
-  }
+  showTabs(all,p,q,v);
+  $('pager').style.display='none';$('content').replaceChildren();
+  $('summary').textContent=$('layouts').childElementCount?'Страницы определяются по UI. Папки меняют нумерацию. Технические элементы доступны в разделе «Все элементы».':'Откройте хранилище или торговлю в игре.';
+  return
  }
  const pages=Math.max(1,Math.ceil(rows.length/100));page=Math.min(page,pages-1);
  $('page').textContent=(page+1)+' / '+pages;$('prev').disabled=!page;$('next').disabled=page+1>=pages;
@@ -262,8 +324,9 @@ function render(){
  scroll.append(table);const previous=$('content').firstChild?.scrollTop||0;$('content').replaceChildren(scroll);scroll.scrollTop=previous
 }
 function update(data){
- details={};notes.clear();$('import').textContent='';$('deep').disabled=!data;
- snap=data;$('dump').disabled=!snap;
+ if(imported&&data?.playerRef&&data.playerRef!==imported.player){imported=null;details={};$('import').textContent=''}
+ notes.clear();$('deep').disabled=!data;
+ snap=data;if(snap&&imported)reportDump();$('dump').disabled=!snap;
  $('chips').replaceChildren();$('warn').textContent='';$('flagsInfo').textContent='';
  if(snap){
   const all=snap.nodes;
@@ -292,6 +355,7 @@ async function poll(){
    if(!paused&&!$('card').open&&time!==lastTime){update(d.snapshot);lastTime=time}
   }
  }catch{$('status').textContent='Нет связи с радаром';lastTime=''}
+ await autoLoad();
  setTimeout(poll,650)
 }
 poll();

@@ -94,7 +94,13 @@ public sealed partial class Poe1Live
             if (text.Length!=len || !text.Any(char.IsLetterOrDigit) || text.Contains('�') ||
                 text.Any(c=>char.IsControl(c) && c!='\n' && c!='\r') ||
                 text.Contains("Metadata/") || text.Contains(".dds")) continue;
-            return text.Trim();
+            text=text.Trim();
+            if (text.StartsWith("Fontin",StringComparison.OrdinalIgnoreCase) ||
+                text.Contains('/') || text.Contains('\\') ||
+                text is "right_icon" or "left_icon" or "fade_bar" or "content_layout" ||
+                text.EndsWith("_container",StringComparison.OrdinalIgnoreCase) ||
+                text.EndsWith(".ogg",StringComparison.OrdinalIgnoreCase)) continue;
+            return text;
         }
         return null;
     }
@@ -184,10 +190,25 @@ public sealed partial class Poe1Live
         bool limited=false;
         var queue=new Queue<PanelWork>();
         var roots=new List<(int Offset,nint Address)>();
+        // The Atlas may also be referenced as the hovered panel. Confirm the
+        // huge square canvas and its node collection before using a fallback.
+        bool AtlasShape(nint candidate)
+        {
+            if (!AddressOk(candidate) || Ptr(candidate+Ui.Parent)!=root || Visible(candidate)!=true) return false;
+            var parts=ChildrenOf(candidate,Ui.Children,stride,64);
+            if (parts is not { Length: >0 } || !AddressOk(parts[0]) || Ptr(parts[0]+Ui.Parent)!=candidate) return false;
+            var canvas=Value<XY>(parts[0]+Ui.Size);
+            return canvas.X>2500 && Math.Abs(canvas.X-canvas.Y)<2 &&
+                ChildrenOf(parts[0],Ui.Children,stride,512) is { Length: >=100 };
+        }
+        nint indexedAtlas=children.Length>30 ? children[30] : 0;
+        nint activeAtlas=AtlasShape(indexedAtlas) ? indexedAtlas : 0;
         // Validate parent chains up to InGameUi, including the outer NPC container.
         foreach (var (panel,offset,index) in PanelRoots)
         {
             var address=Ptr(root+offset);
+            if (panel=="Atlas" && activeAtlas!=0) address=activeAtlas;
+            if (panel=="Purchase" && activeAtlas!=0 && address==activeAtlas) continue;
             if (address==0 || address==root) { failed++; continue; }
             var parent=Ptr(address+Ui.Parent);
             bool? visible=Visible(root);
@@ -200,7 +221,7 @@ public sealed partial class Poe1Live
                 p=Ptr(p+Ui.Parent);
             }
             if (p!=root || index>=0 && !children.Contains(address)) { failed++;continue; }
-            roots.Add((offset,address));
+            if (panel!="Atlas" || activeAtlas==0) roots.Add((offset,address));
             queue.Enqueue(new(panel,address,parent,"",origin,view,visible,null,0));
         }
         var pages=new List<(nint Address,bool? Visible)>();
@@ -259,6 +280,7 @@ public sealed partial class Poe1Live
             }
         }
         ProjectGrids(nodes,scale);
+        if (activeAtlas!=0 && !AtlasShape(activeAtlas)) return Empty("Переключение Atlas");
         if (pages.Any(p=>Visible(p.Address)!=p.Visible)) return Empty("Переключение вкладки");
         if (player!=effectPlayer || Environment.TickCount64>=nextEffects)
         {

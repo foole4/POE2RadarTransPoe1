@@ -62,7 +62,7 @@ internal sealed class Poe1Plugins
     long nextPanels;
     public void UpdatePanels(Poe1Live live,long now,uint? zone,bool active,int width,int height,Poe1PanelOptions options)
     {
-        if (!options.Enabled || zone==null || panelZone!=zone || lastOptions!=options ||
+        if (!options.Enabled || zone==null || panelZone!=zone || active && lastOptions!=options ||
             active && Panels is { } previous && (previous.Width!=width || previous.Height!=height))
         {
             Panels=null;
@@ -72,33 +72,53 @@ internal sealed class Poe1Plugins
         }
         if (!active) { nextPanels=0; return; }
         if (!options.Enabled || zone==null || now<nextPanels) return;
-        Panels=live.ReadPanels(width,height,options.Flags,options.Absolute);
+        var frame=live.ReadPanels(width,height,options.Flags,options.Absolute);
+        Panels=ProjectAtlas(frame,options);
         nextPanels=Environment.TickCount64+options.Interval;
+    }
+
+    static Poe1Live.PanelSnapshot ProjectAtlas(Poe1Live.PanelSnapshot frame,Poe1PanelOptions options)
+    {
+        var atlas=frame.Nodes.FirstOrDefault(n=>n.Panel=="Atlas" && n.Path=="0" && n.IsVisible==true);
+        if (atlas==null) return frame;
+        var nodes=frame.Nodes;
+        int found=0,inside=0;
+        float zoom=options.AtlasZoom/100f;
+        for (int i=0;i<nodes.Length;i++)
+        {
+            var n=nodes[i];
+            if (n.Panel!="Atlas" || n.Kind!="map" || n.IsVisible!=true) continue;
+            if (n.Path.LastIndexOf('/')!=1 || Math.Abs(n.Width-n.Height)>1 ||
+                n.Width<frame.Height*.022f || n.Width>frame.Height*.055f)
+            {
+                nodes[i]=n with { Kind="node" };
+                continue;
+            }
+            found++;
+            var projected=n with {
+                X=frame.Width/2f+(n.X-atlas.X-atlas.Width/2)*zoom,
+                Y=n.Y*zoom, Width=n.Width*zoom, Height=n.Height*zoom
+            };
+            nodes[i]=projected;
+            if (projected.X>=0 && projected.Y>=0 && projected.X+projected.Width<=frame.Width+1 &&
+                projected.Y+projected.Height<=frame.Height+1) inside++;
+        }
+        string status=!options.AtlasNodes || options.Muted.Contains("Atlas") ? "рамки выключены" : "рамки включены";
+        return frame with { Status=frame.Status+$" · Atlas {inside}/{found} на экране · {status}" };
     }
 
     public void DrawPanels(Poe1PanelOptions options,Action<Poe1Live.PanelNode,Poe1Style> outline)
     {
         if (!options.Enabled || Panels is not { } view) return;
         int drawn=0;
-        var atlas=view.Nodes.FirstOrDefault(n=>n.Panel=="Atlas" && n.Path=="0");
+
         var boxes=new HashSet<(int,int,int,int)>();
-        foreach (var source in view.Nodes.OrderByDescending(n=>n.Item!=null))
+        foreach (var node in view.Nodes.OrderByDescending(n=>n.Panel=="Atlas" && n.Kind=="map").ThenByDescending(n=>n.Item!=null))
         {
-            var node=source;
-            if (source.Panel=="Atlas" && source.Kind=="map")
-            {
-                // Canvas coordinates use an independent zoom, centred horizontally.
-                if (atlas==null || source.Path.LastIndexOf('/')!=1 || source.Width<view.Height*.022f ||
-                    source.Width>view.Height*.055f || Math.Abs(source.Width-source.Height)>1) continue;
-                float zoom=options.AtlasZoom/100f;
-                node=source with {
-                    X=view.Width/2f+(source.X-atlas.X-atlas.Width/2)*zoom,
-                    Y=source.Y*zoom, Width=source.Width*zoom, Height=source.Height*zoom
-                };
-            }
+            bool atlasNode=node.Panel=="Atlas" && node.Kind=="map";
             if (options.Muted.Contains(node.Panel) || node.IsVisible!=true || node.Width<3 || node.Height<3 ||
                 node.X<0 || node.Y<0 || node.X+node.Width>view.Width+1 || node.Y+node.Height>view.Height+1 ||
-                !options.Styles.TryGetValue(node.Kind,out var style) || !style.Visible) continue;
+                !options.Styles.TryGetValue(node.Kind,out var style) || (atlasNode ? !options.AtlasNodes : !style.Visible)) continue;
             if (!boxes.Add(((int)Math.Round(node.X),(int)Math.Round(node.Y),
                 (int)Math.Round(node.Width),(int)Math.Round(node.Height)))) continue;
             outline(node,style);

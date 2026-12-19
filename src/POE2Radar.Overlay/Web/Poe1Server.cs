@@ -23,6 +23,7 @@ public sealed class Poe1Server : IDisposable
     readonly HttpListener listener = new();
     readonly string file;
     readonly Poe1CatalogStore catalog;
+    readonly Poe1DeepStore deep=new();
     public IReadOnlyList<POE2Radar.Core.Pathfinding.GoalRule> Goals => catalog.Rules;
     readonly string origin;
     readonly string session = Guid.NewGuid().ToString("N");
@@ -146,6 +147,10 @@ public sealed class Poe1Server : IDisposable
         switch (path)
         {
             case "/panels": ApiServer.WriteHtml(ctx, PanelsPage); break;
+            case "/api/panels/deep":
+                if (!prefs.Panels.AutoDeep || req.Headers["X-Poe1-Panel"]!="1") { ApiServer.Write(ctx,403,"{}"); return; }
+                ctx.Response.Headers["Cache-Control"]="no-store";
+                Send(deep.Get(Panels,req.QueryString["revision"])); break;
             case "/api/panels": Send(new { options = prefs.Panels, snapshot = Panels }); break;
             case "/plugins": ApiServer.WriteHtml(ctx, PluginPage); break;
             case "/api/plugins":
