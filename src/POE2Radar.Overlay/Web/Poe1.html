@@ -233,7 +233,7 @@ header a{color:var(--gold)}header{flex-wrap:wrap}
 'use strict';
 const $=id=>document.getElementById(id);
 const names={player:'Игрок',monster:'Монстры',npc:'NPC',chest:'Сундуки',transition:'Переходы',other:'Прочее'};
-const sliders={lookAhead:['Упреждение, кл.',20,30,1],moveScale:['Масштаб, пикс./кл.',3,18,.5],explorePercent:['Покрытие, %',80,100,1],visionRadius:['Радиус обзора, кл.',10,150,1],wallClearance:['Отступ от стен, кл.',0,12,1],scale:['Масштаб Tab',0.1,5,.01],offsetX:['Сдвиг X, px',-1500,1500,1],offsetY:['Сдвиг Y, px',-1500,1500,1],opacity:['Плотность слоя Tab',0,1,.01],panelScale:['Масштаб панели',.5,6,.1]};
+const sliders={lookAhead:['Упреждение, кл.',20,30,1],moveScale:['Масштаб, пикс./кл.',3,18,.5],explorePercent:['Покрытие, %',80,100,1],edgeInset:['Отступ исследования от края, кл.',0,30,1],visionRadius:['Радиус обзора, кл.',10,150,1],wallClearance:['Отступ от стен, кл.',0,12,1],scale:['Масштаб Tab',0.1,5,.01],offsetX:['Сдвиг X, px',-1500,1500,1],offsetY:['Сдвиг Y, px',-1500,1500,1],opacity:['Плотность слоя Tab',0,1,.01],panelScale:['Масштаб панели',.5,6,.1]};
 let settings,frame,terrain,terrainId='',overview=false,saveTimer,revision=0,queue=Promise.resolve();
 async function get(url,options){
   const response=await fetch(url,options);
@@ -302,7 +302,7 @@ function controls(){
       };
       el.onchange=()=>{el.value=settings[key]};
     }
-    $(key==='lookAhead'||key==='moveScale'?'moveRanges':key==='explorePercent'||key==='visionRadius'?'exploreRanges':'ranges').append(group);
+    $(key==='lookAhead'||key==='moveScale'?'moveRanges':key==='explorePercent'||key==='visionRadius'||key==='edgeInset'?'exploreRanges':'ranges').append(group);
   }
   legend();
 }

@@ -48,6 +48,7 @@ public sealed record Poe1Settings
     public float MoveScale { get; init; } = 10;
     public bool ShowVision { get; init; } = true;
     public int ExplorePercent { get; init; } = 90;
+    public int EdgeInset { get; init; } = 5;
     public int VisionRadius { get; init; } = 45;
     public bool IncludeGlobal { get; init; }
     public bool Bosses { get; init; } = true;
@@ -95,7 +96,7 @@ public sealed record Poe1Settings
     public bool Valid() => Panels?.Valid() == true && Plugins?.Valid() == true && Monsters is {Count:6} &&
         new Poe1Settings().Monsters.Keys.All(k => Monsters.TryGetValue(k,out var m) && StyleValid(m,14)) &&
         LookAhead is >= 20 and <= 30 && MoveScale is >= 3 and <= 18 &&
-        VisionRadius is >= 10 and <= 150 && ExplorePercent is >= 80 and <= 100 &&
+        EdgeInset is >= 0 and <= 30 && VisionRadius is >= 10 and <= 150 && ExplorePercent is >= 80 and <= 100 &&
         WallClearance is >= 0 and <= POE2Radar.Core.Pathfinding.Poe1Clearance.Limit &&
         Scale is >= .1f and <= 5 && PanelScale is >= .5f and <= 6 &&
         OffsetX is >= -1500 and <= 1500 && OffsetY is >= -1500 and <= 1500 &&

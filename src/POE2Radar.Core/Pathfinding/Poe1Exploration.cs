@@ -65,6 +65,56 @@ public sealed partial class Poe1Exploration : IDisposable
             }
         }
 
+        public void TrimExterior(int depth, CancellationToken token)
+        {
+            if (depth<=0) return;
+            // Flood only exterior void. Enclosed holes are not map boundaries.
+            var outside = new BitArray(Reachable.Length);
+            var queue = new Queue<int>();
+            var rim = new Queue<int>();
+            void Visit(int k)
+            {
+                if (outside[k]) return;
+                outside[k]=true;
+                if (Reachable[k]) rim.Enqueue(k);
+                else if (map.Walkable[k]==0) queue.Enqueue(k);
+            }
+            void Expand(int k)
+            {
+                if (k%W>0) Visit(k-1);
+                if (k%W<W-1) Visit(k+1);
+                if (k>=W) Visit(k-W);
+                if (k<W*(H-1)) Visit(k+W);
+            }
+            for (int x=0;x<W;x++) { Visit(x); Visit((H-1)*W+x); }
+            for (int y=0;y<H;y++) { Visit(y*W); Visit(y*W+W-1); }
+            int steps=0;
+            while (queue.TryDequeue(out int k))
+            {
+                if ((steps++ & 4095)==0) token.ThrowIfCancellationRequested();
+                Expand(k);
+            }
+            var ignored = new List<int>();
+            for (int layer=0;layer<depth && rim.Count>0;layer++)
+            {
+                token.ThrowIfCancellationRequested();
+                for (int n=rim.Count;n>0;n--)
+                {
+                    int cell=rim.Dequeue();
+                    ignored.Add(cell);
+                    Expand(cell);
+                }
+            }
+            if (ignored.Count>=Total) return;
+            // Keep reachable for transit, exclude from both numerator and denominator.
+            Total-=ignored.Count;
+            foreach (int cell in ignored)
+            {
+                Seen[cell]=true;
+                unseen[cell>>5] &= ~(1<<(cell&31));
+            }
+        }
+
         // For moving circles only the newly exposed part of each row needs marking.
         public int Mark(BitArray bits, int cell, int previous)
         {
@@ -394,7 +444,7 @@ public sealed partial class Poe1Exploration : IDisposable
 
     uint generation;
     Poe2Live.TerrainData? terrain;
-    int radius, goal, margin, last = -1, cursor;
+    int radius, goal, margin, inset, last = -1, cursor;
     Section? section;
     readonly List<int> history = [];
     Task<Section>? loading;
@@ -434,7 +484,7 @@ public sealed partial class Poe1Exploration : IDisposable
 
     public void Dispose() { Stop(); SaveHistory(); }
 
-    public ExplorationState? Update(Poe1Live.Frame frame, bool enabled, int percent, int range, int clearance)
+    public ExplorationState? Update(Poe1Live.Frame frame, bool enabled, int percent, int range, int clearance, int edgeInset = 5)
     {
         if (terrain != frame.Map || generation != frame.Generation || !enabled)
         {
@@ -458,11 +508,12 @@ public sealed partial class Poe1Exploration : IDisposable
         int cell = y*w+x;
         if (recorded.Add(cell)) { history.Add(cell); dirty = true; }
         if (dirty && Environment.TickCount64 >= nextSave) SaveHistory();
-        if (radius != range || goal != percent || margin != clearance)
+        if (radius != range || goal != percent || margin != clearance || inset != edgeInset)
         {
             Stop();
             loading = null;
-            if (radius != range) section = null;
+            if (radius != range || inset != edgeInset) section = null;
+            inset = edgeInset;
             radius = range;
             goal = percent;
             margin = clearance;
@@ -491,6 +542,7 @@ public sealed partial class Poe1Exploration : IDisposable
                 loading = Task.Run(() => {
                     var area = new Section(map,range);
                     area.Flood(cell,token);
+                    area.TrimExterior(edgeInset,token);
                     return area;
                 },token);
             }

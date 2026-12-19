@@ -163,7 +163,7 @@ internal sealed class Poe1ExploreInput : IDisposable
                 waiting=true;
                 heartbeat=now;
             }
-            if (held && (now-movedAt>2400 && now-progressAt>2400 || now-progressAt>5500 && XY.DistanceSquared(progressOrigin,frame.Grid)<144))
+            if (held && (now-movedAt>2000 || now-progressAt>5500 && XY.DistanceSquared(progressOrigin,frame.Grid)<144))
             {
                 Recover("Застревание");
                 return;
@@ -174,6 +174,19 @@ internal sealed class Poe1ExploreInput : IDisposable
                 if (held || waiting) Recover("Нет прямого подхода");
                 else Release("Остановлено · нет прямого подхода");
                 return;
+            }
+            // A short turn can put the cursor inside the player dead zone.
+            // Extend along the same ray only over walkable cells.
+            if (aim.LengthSquared()<36 && frame.Map is { } terrain)
+            {
+                var unit = XY.Normalize(aim);
+                for (float length=aim.Length()+.5f;length<=8;length+=.5f)
+                {
+                    var target=frame.Grid+unit*length;
+                    int tx=(int)target.X, ty=(int)target.Y;
+                    if ((uint)tx>=terrain.Width || (uint)ty>=terrain.Height || terrain.Walkable[ty*terrain.Width+tx]==0) break;
+                    aim=unit*length;
+                }
             }
             // Flat-ground estimate, independent of the user's Tab map zoom.
             var matrix = MapProjection.PanelTransform(XY.Zero,XY.Zero,settings.MoveScale*height/1080f);
