@@ -42,7 +42,7 @@ internal sealed class InventoryHelper(PlatformOptions config) : IJob
             if(target.Button is {} b && b.Path!=pressed)
             {
                 c.Input.Click(b.X+b.Width/2,b.Y+b.Height/2);
-                pressed=b.Path;next=c.Now+400;
+                pressed=b.Path;since=c.Now;next=c.Now+400;
             }
             return false;
         }

@@ -5,6 +5,8 @@ namespace POE2Radar.Core.Game;
 
 public sealed partial class Poe1Live
 {
+    static bool IsLootPath(string path) => path.Contains("/WorldItem",StringComparison.OrdinalIgnoreCase);
+
     public sealed record ScreenLabel(string Path, bool Loot, float X, float Y, float Width, float Height)
     {
         [System.Text.Json.Serialization.JsonIgnore] public long Entity { get; init; }
@@ -228,7 +230,7 @@ public sealed partial class Poe1Live
                      !TryBox(element, width, height, 0x140, out pos, out size)) continue;
             if (Metadata(entity) != path || Ptr(node+list.Element) != element) continue;
             if (list.Vector && (!VisibleRow(node,out var current,out _) || current!=entity)) continue;
-            bool loot = path.Equals(Ui.WorldItem, StringComparison.OrdinalIgnoreCase);
+            bool loot = IsLootPath(path);
             result.Add(new(path, loot, pos.X, pos.Y, size.X, size.Y)
             {
                 Entity = entity, Element = element, Text = LabelText(element), Source = list.Vector ? "UI-ID" : "UI"

@@ -298,7 +298,7 @@ public sealed partial class Poe1Live
                 !float.IsFinite(pos.X) || !float.IsFinite(pos.Y) || pos==XY.Zero ||
                 Metadata(entity)!=path) continue;
             bool inside=pos.X>=0 && pos.Y>=0 && pos.X+size.X<=right && pos.Y+size.Y<=bottom;
-            (inside ? output : outside).Add(new(path,path.Equals(Ui.WorldItem,StringComparison.OrdinalIgnoreCase),
+            (inside ? output : outside).Add(new(path,IsLootPath(path),
                 pos.X,pos.Y,size.X,size.Y){ Entity=entity,Element=el,Text=text,Source="PoE1 UI" });
         }
         GroundStatus=prefix+$" · текстов {texts} · связей {owners.Count(x=>x.Value!=0)} · рамок {output.Count} · вне области {outside.Count}"+

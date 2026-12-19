@@ -8,7 +8,10 @@ internal sealed class Map : IJob
     public string Status {get;private set;}="Map";
     readonly Dictionary<long,long> cooldown=[];
     long pause,moved,aimSince,waiting;
-    long? target;
+    long? target,clicked;
+    int retries;
+    long clickedAt;
+    Vector2 lastAim;
     Vector2 origin;
     int attempts;
     public bool Step(Context c)
@@ -17,22 +20,48 @@ internal sealed class Map : IJob
             throw new InvalidOperationException("Открыта панель игры");
         if(c.Now<pause) return false;
         var center=new Vector2(c.Panels.Width/2f,c.Panels.Height/2f);
-        var loot=c.Labels.Where(l=>l.Loot && l.Entity!=0 && cooldown.GetValueOrDefault(l.Entity)<=c.Now &&
-            l.X>=0 && l.Y>=0 && l.X+l.Width<c.Panels.Width && l.Y+l.Height<c.Panels.Height)
-            .OrderByDescending(l=>l.Entity==target).ThenBy(l=>Vector2.DistanceSquared(center,new(l.X,l.Y))).FirstOrDefault();
+        var candidates=c.Labels.Where(l=>l.Loot && l.Entity!=0 && l.Width>0 && l.Height>0 &&
+            l.X>=0 && l.Y>=0 && l.X+l.Width<=c.Panels.Width && l.Y+l.Height<=c.Panels.Height).ToArray();
+        if(clicked is long id)
+        {
+            if(candidates.Any(l=>l.Entity==id))
+            {
+                if(c.Now-clickedAt<1800) return false;
+                if(++retries>=3)
+                {
+                    cooldown[id]=c.Now+8000;
+                    clicked=null;target=null;retries=0;
+                    Status="Map · после трёх кликов подпись осталась";
+                    return false;
+                }
+            }
+            else {target=null;retries=0;}
+            clicked=null;
+        }
+        var loot=candidates.Where(l=>!cooldown.TryGetValue(l.Entity,out var until)||until<=c.Now)
+            .OrderByDescending(l=>l.Entity==target).ThenBy(l=>Vector2.DistanceSquared(center,new(l.X+l.Width/2,l.Y+l.Height/2))).FirstOrDefault();
         if(loot!=null)
         {
             c.Input.Key(81,false);moved=0;
-            Status="Map · "+loot.Path;
-            if(target!=loot.Entity){target=loot.Entity;aimSince=c.Now;}
-            float x=loot.X+loot.Width/2,y=loot.Y+loot.Height/2;
-            if(c.Hover(loot))
+            var point=new Vector2(loot.X+loot.Width/2,loot.Y+loot.Height/2);
+            if(target!=loot.Entity){target=loot.Entity;retries=0;aimSince=c.Now;lastAim=point;}
+            if(c.Now-aimSince>1800)
             {
-                c.Input.Click(x,y);pause=c.Now+850;
-                cooldown[loot.Entity]=c.Now+15000;target=null;
+                cooldown[loot.Entity]=c.Now+3000;target=null;
+                Status="Map · наведение не подтверждено · "+loot.Path;
             }
-            else if(c.Now-aimSince>700){cooldown[loot.Entity]=c.Now+10000;target=null;}
-            else c.Input.Move(x,y);
+            else if(c.Now-aimSince>=100 && Vector2.DistanceSquared(point,lastAim)<=9 && c.Hover(loot))
+            {
+                c.Input.Click(point.X,point.Y);
+                clicked=loot.Entity;clickedAt=c.Now;pause=c.Now+450;
+                Status=$"Map · клик {retries+1} · {loot.Path}";
+            }
+            else
+            {
+                lastAim=point;
+                c.Input.Move(point.X,point.Y);
+                Status="Map · наведение · "+loot.Path;
+            }
             return false;
         }
         target=null;

@@ -241,8 +241,9 @@ internal static class Poe1Radar
                             $"located={frame.Objects.Count(o => o.Grid != null)} gridVector=+0x{frame.GridOffset:X} " +
                             $"terrain={frame.Map?.Width ?? 0}x{frame.Map?.Height ?? 0} {live.Diagnostics} " +
                             $"explore={frame.Exploration?.Status ?? "off"} exits={frame.KnownExits.Length} " +
-                            $"visited={frame.Exploration?.Visited}/{frame.Exploration?.Total} radius={frame.Exploration?.Radius} fog={panel.ShowFog} edge={settings.EdgeInset} move=[{movement.Status}] next={frame.Exploration?.Points.Skip(1).FirstOrDefault()} " +
+                            $"visited={frame.Exploration?.Visited}/{frame.Exploration?.Total} radius={frame.Exploration?.Radius} fog={panel.ShowFog} edge={settings.EdgeInset} move=[{site.MoveStatus}] next={frame.Exploration?.Points.Skip(1).FirstOrDefault()} " +
                             (explorer.Failure is { } failure ? $"exploreError=[{failure}] " : "") +
+                            $"lootLabels={plugins.Labels.Count(l=>l.Loot)} visiblePaths=[{string.Join(",",plugins.Labels.Select(l=>l.Path).Distinct().Take(8))}] " +
                             $"items={frame.Objects.Count(o=>o.Item!=null)} bases={frame.Objects.Count(o=>o.Item?.BaseName!=null)} icons={frame.Objects.Count(o=>o.Item?.Icon!=null)} labels={plugins.Status}{sampleInfo} hp={frame.Objects.Count(o=>o.Hp!=null)} rarity={frame.Objects.Count(o=>o.Rarity!=null)} dead={frame.Objects.Count(o=>o.Hp==0)} tiles={frame.TileStatus} goals={frame.Routes.Count} ready={frame.Routes.Count(r => r.Points.Length > 0)}");
                         if (frame == null)
                         {
