@@ -623,7 +623,13 @@ public sealed partial class Poe1Exploration : IDisposable
                     connector = new Poe1Goals.Connector(map,new(anchor%w,anchor/w),clearance);
                 }
                 string state = connector.Trace(new(x,y),out var bridge);
-                if (state != "ready") return State(state == "planning" ? "joining" : "offGrid");
+                if (state == "planning") return State("joining");
+                if (state != "ready")
+                {
+                    // A detour can invalidate the join point without invalidating coverage.
+                    Stop();
+                    return State("planning");
+                }
                 points.AddRange(bridge.Skip(1));
             }
             for (int i = cursor+1; i < route.Count; i++)

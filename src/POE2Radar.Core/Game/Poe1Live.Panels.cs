@@ -11,7 +11,7 @@ public sealed partial class Poe1Live
         int? GridColumns=null,int? GridRows=null,string? MapId=null,string? MapSource=null);
     public sealed record PanelSnapshot(DateTimeOffset Time, int Width, int Height, string Status,
         int? FlagOffset, int[] FlagCandidates, int Failed, bool Limited, PanelNode[] Nodes,
-        PlayerEffect[] Buffs, PlayerSkill[] Skills, string PlayerStatus, double ReadMs);
+        PlayerEffect[] Buffs, PlayerSkill[] Skills, string PlayerStatus, double ReadMs,bool BackpackRead=false);
     static readonly (string Name,int Offset,int Index)[] PanelRoots = [
         ("Inventory",Ui.Inventory,47),("Stash",Ui.Stash,49),("Guild Stash",Ui.GuildStash,51),
         ("NPC",Ui.NpcDialog,-1),("Rewards",Ui.Rewards,-1),("Purchase",Ui.Purchase,117),
@@ -191,6 +191,7 @@ public sealed partial class Poe1Live
         var atlasEntries=new List<(int Index,nint Address)>();
         int failed=0;
         bool limited=false;
+        int expectedBag=-1,seenBag=0;
         var queue=new Queue<PanelWork>();
         var roots=new List<(int Offset,nint Address)>();
         // The Atlas may also be referenced as the hovered panel. Confirm the
@@ -248,6 +249,9 @@ public sealed partial class Poe1Live
             if (!Valid(size)) size=default;
             var path=work.Path;
             var isRoot=work.Depth==0;
+            bool bag=work.Panel=="Inventory" && work.Slot=="Рюкзак" && visible==true;
+            if(work.Panel=="Inventory" && work.Slot=="Рюкзак" && work.Depth==3) seenBag++;
+            if(bag && work.Depth==2) expectedBag=0;
             bool itemPanel=work.Panel is "Stash" or "Guild Stash" or "Purchase" or "Inventory" or "Rewards" or "League" or "Atlas";
             var item=itemPanel && !isRoot && visible!=false ? ReadPanelItem(work.Address,buffer) : null;
             bool stash=work.Panel is "Stash" or "Guild Stash";
@@ -283,7 +287,8 @@ public sealed partial class Poe1Live
             if (BitConverter.ToInt64(buffer,Ui.Children)==BitConverter.ToInt64(buffer,Ui.Children+8)) continue;
             if (work.Depth>=22) { limited=true; continue; }
             var list=ChildrenOf(work.Address,Ui.Children,stride,4096);
-            if (list==null) { failed++; continue; }
+            if (list==null) { if(bag && work.Depth==2) expectedBag=-1; failed++; continue; }
+            if(bag && work.Depth==2) expectedBag=list.Count(a=>AddressOk(a));
             int? shift=null;
             if (work.Panel=="Inventory" && path=="3")
             {
@@ -303,6 +308,8 @@ public sealed partial class Poe1Live
                     if (hiddenMenuBudget--<=0) { limited=true;break; }
                 }
                 var slot=shift is int delta ? Equipment.GetValueOrDefault(i-delta) : work.Slot;
+                if(shift==null && work.Panel=="Inventory" && path=="3" &&
+                    XY.Distance(Value<XY>(list[i]+Ui.Size),new XY(936,390))<2) slot="Рюкзак";
                 queue.Enqueue(new(work.Panel,list[i],work.Address,isRoot?i.ToString():path+"/"+i,
                     pos,size,visible,slot,work.Depth+1));
             }
@@ -324,6 +331,6 @@ public sealed partial class Poe1Live
             return Empty("Смена зоны или окна");
         return new(time,width,height,flags==null ? "Не определён флаг видимости" :
             $"UI · шаг {stride} · масштаб {scale:F3}",flags,candidates,failed,limited,nodes.ToArray(),
-            lastBuffs,lastSkills,effectStatus,Elapsed());
+            lastBuffs,lastSkills,effectStatus,Elapsed(),expectedBag==seenBag);
     }
 }

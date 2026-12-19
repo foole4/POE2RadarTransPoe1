@@ -79,6 +79,7 @@ internal sealed class Runtime : IDisposable
                 if(now-started>3000) Stop("Нет свежих данных панелей");
                 return;
             }
+            started=now;
             input.Begin(hwnd,x,y,width,height,now);
             bool done=current.Job.Step(new(frame,panels,labels,live.IsCurrentHover,explorer.Recover,input,settings,now));
             Status=current.Job.Status+(queue.Count>1?" · в очереди "+(queue.Count-1):"");

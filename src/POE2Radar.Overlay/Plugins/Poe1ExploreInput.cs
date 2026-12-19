@@ -57,9 +57,10 @@ internal sealed class Poe1ExploreInput : IDisposable
         Status = held ? "Не удалось отпустить Q" : reason;
     }
 
-    internal static XY? Aim(Poe1Live.Frame frame,int distance)
+    internal static XY? Aim(Poe1Live.Frame frame,int distance,PathCell[]? route=null)
     {
-        if (frame.Map is not { } map || frame.Exploration is not { Status:"ready" } plan || plan.Points.Length < 2) return null;
+        route ??= frame.Exploration is { Status:"ready" } plan ? plan.Points : null;
+        if (frame.Map is not { } map || route is not {Length:>=2}) return null;
         var origin = frame.Grid;
         var previous = origin;
         XY? best = null;
@@ -78,7 +79,7 @@ internal sealed class Poe1ExploreInput : IDisposable
             }
             return true;
         }
-        foreach (var cell in plan.Points.AsSpan(1))
+        foreach (var cell in route.AsSpan(1))
         {
             var next = new XY(cell.X+.5f,cell.Y+.5f);
             float segment = XY.Distance(previous,next);

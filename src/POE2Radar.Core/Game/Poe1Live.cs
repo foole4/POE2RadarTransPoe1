@@ -14,6 +14,7 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
     {
         public XY? World { get; init; }
         internal nint Address { get; init; }
+        public bool MatchesEntity(long entity) => entity!=0 && Address==(nint)entity;
         public GroundItem? Item { get; init; }
         public string DisplayName => Item?.Display ?? Path.Split('/').Last();
         public string? Rarity { get; init; }

@@ -237,7 +237,7 @@ public sealed partial class Poe1Goals
 
     // One incremental reverse search per goal. Store one direction byte per
     // visited cell in lazily allocated pages, not a full cost array for every destination.
-    internal sealed class Connector(Poe2Live.TerrainData map, PathCell anchor, int clearance)
+    public sealed class Connector(Poe2Live.TerrainData map, PathCell anchor, int clearance)
     {
         readonly Field field = new(map,new Target(anchor,"","","",""),clearance);
 
