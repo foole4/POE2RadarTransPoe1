@@ -207,10 +207,12 @@ public partial class DevPlugin
             Safe("Rewards", () => Panel("Rewards",ui.QuestRewardWindow,true)),
             Safe("SkillBar", () => Panel("SkillBar",ui.SkillBar))
         };
-        const string tab = "Name VisibleIndex TabType RemoveOnly IsHidden";
+        const string tab = "Name VisibleIndex TabType RemoveOnly IsHidden Flags Affinity";
+        var nav = new ElementSnapshot(Id);
+        var navigation = nav.Navigation(ui);
         var result = new {
             schema = "poe1-panels/1", started, hidden, ui = Id(ui.Address), player = Id(player.Address),
-            server = Id(server.Address), references, panels,
+            server = Id(server.Address), references, panels, navigation, navigationErrors = nav.Errors, navigationLimited = nav.Limited,
             grids = Rows("Grids", () => OpenGrids(ui), 66, g => new {
                 panel = g.Panel, grid = Fields(g.Grid,"InvType ServerInventoryId ItemCount"),
                 cells = Rows("Cells", () => g.Grid.VisibleInventoryItems, 600, c => new {

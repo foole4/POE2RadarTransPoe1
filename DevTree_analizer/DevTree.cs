@@ -230,6 +230,7 @@ public partial class DevPlugin : BaseSettingsPlugin<DevSetting>
 
     public override void Render()
     {
+        PollElementInspector();
         PollUiDump();
         if (_panelFrames) DrawPanelFrames();
         _customDisplayCodeStringCache.Clear();

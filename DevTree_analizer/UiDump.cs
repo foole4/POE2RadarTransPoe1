@@ -26,6 +26,7 @@ public partial class DevPlugin
 
     private void DrawUiDumpButton()
     {
+        InspectorControls();
         ImGui.Checkbox("Outline visible inventory and stash items", ref _panelFrames);
         if (_panelError.Length > 0) ImGui.TextUnformatted(_panelError);
         if (_dumpDue == 0 && _dumpWrite == null)
