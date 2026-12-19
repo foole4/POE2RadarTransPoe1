@@ -23,6 +23,9 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
     public sealed record Frame(string Code, XY Grid, IReadOnlyList<Dot> Objects,
         Poe2Live.TerrainData? Map, int TreeOffset, int GridOffset, uint Generation, string Name)
     {
+        public IReadOnlyList<string?> RawTiles { get; init; } = [];
+        public byte[] PackedTerrain { get; init; } = [];
+        public IReadOnlyList<RoomHint> Rooms { get; init; } = [];
         public IReadOnlyList<Dot> Tiles { get; init; } = [];
         public IReadOnlyList<Pathfinding.GoalRoute> Routes { get; init; } = [];
         public Dot[] KnownExits { get; init; } = [];
@@ -151,6 +154,9 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
                     _ => code
                 };
             tiles = [];
+            rawTiles = [];
+            packedTerrain = [];
+            rooms = [];
             tileStatus = "";
             tileRetry = 0;
             map = null;
@@ -172,7 +178,11 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
             hints.Clear();
             var block = new byte[0x2000];
             int n = read(area, block);
-            if (map == null) map = FindTerrain(block.AsSpan(0, n), grid);
+            if (map == null)
+            {
+                map = FindTerrain(block.AsSpan(0, n), grid);
+                if (map != null) rooms = FindRooms(block.AsSpan(0, n), map.Width / 23, map.Height / 23);
+            }
             if (treeOffset == 0) treeOffset = FindTree(block.AsSpan(0, n), player);
             Diagnostics = $"areaBytes={n} renderIndex={RenderIndex(player)} " + string.Join(" ", hints);
         }
@@ -216,7 +226,7 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
         }
         Status = "Tracking";
         return new(code, grid, objects, map, treeOffset, gridOffset, generation, areaName)
-            { Tiles = tiles, TileStatus = tileStatus };
+            { RawTiles = rawTiles, PackedTerrain = packedTerrain, Rooms = rooms, Tiles = tiles, TileStatus = tileStatus };
     }
 
     // A valid MSVC map must include this exact character, even if Entity.Id moved.
@@ -286,6 +296,7 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
                     open++;
                 }
                 if (open == cells.Length || cells[(int)player.Y * width + (int)player.X] == 0) continue;
+                packedTerrain = raw;
                 dimensionsOffset = i;
                 gridOffset = j;
                 return new(cells, width, height);

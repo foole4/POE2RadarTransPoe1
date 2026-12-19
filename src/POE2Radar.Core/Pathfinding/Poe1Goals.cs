@@ -21,7 +21,7 @@ public sealed class Poe1Goals
 {
     readonly record struct Target(PathCell Cell, string Label, string Kind, string Source, string Path);
     readonly List<Target> staticTargets = [];
-    (IReadOnlyList<Poe1Live.Dot> Tiles, IReadOnlyList<GoalRule> Rules, bool Exits, bool Bosses, string Zone)? tileKey;
+    (IReadOnlyList<Poe1Live.Dot> Tiles, IReadOnlyList<GoalRule> Rules, bool Exits, bool Bosses, bool ArenaHints, string Zone)? tileKey;
     readonly Dictionary<PathCell, Poe1Live.Dot> knownExits = [];
     readonly Dictionary<(PathCell Cell, bool Tile), Field> fields = [];
     public Poe1Live.Dot[] Exits => knownExits.Values.ToArray();
@@ -48,8 +48,25 @@ public sealed class Poe1Goals
         return null;
     }
 
+    public static IEnumerable<Poe1Live.Dot> ArenaCandidates(IReadOnlyList<Poe1Live.Dot> tiles)
+    {
+        // Prefer a single entrance or arena feature over repeated floor/wall assets.
+        static int Rank(string path)
+        {
+            var file = path[(path.LastIndexOf('/')+1)..].ToLowerInvariant();
+            if (!file.Contains("arena") && !file.Contains("boss")) return 0;
+            if (file.Contains("entrance") || file.Contains("transition")) return 3;
+            if (file.Contains("wall") || file.Contains("floor") || file.Contains("decor") ||
+                file.Contains("pillar") || file.Contains("fence")) return 0;
+            return file.Contains("boss") ? 2 : 1;
+        }
+        return tiles.Where(t => t.Grid != null).GroupBy(t => t.Path, StringComparer.OrdinalIgnoreCase)
+            .Select(g => (Group:g, Score:Rank(g.Key))).Where(g => g.Score > 0 && g.Group.Count() <= 3)
+            .OrderByDescending(g => g.Score).ThenBy(g => g.Group.Count()).SelectMany(g => g.Group);
+    }
+
     public IReadOnlyList<GoalRoute> Update(Poe1Live.Frame frame, bool allExits, bool bosses,
-        IReadOnlyList<GoalRule> rules, int budget = 90000)
+        IReadOnlyList<GoalRule> rules, int budget = 90000, bool arenaHints = false)
     {
         if (generation != frame.Generation || terrain != frame.Map)
         {
@@ -84,12 +101,19 @@ public sealed class Poe1Goals
         foreach (var dot in knownExits.Values) Consider(dot, false);
         foreach (var dot in frame.Objects)
             if (!Poe1ExitRouter.IsExit(dot.Path)) Consider(dot, false);
-        var key = (frame.Tiles, rules, allExits, bosses, frame.Code);
+        var key = (frame.Tiles, rules, allExits, bosses, arenaHints, frame.Code);
         if (tileKey != key)
         {
             tileKey = key;
             staticTargets.Clear();
             foreach (var tile in frame.Tiles) Consider(tile, true);
+            if (bosses && arenaHints && !staticTargets.Any(t => t.Kind == "boss"))
+            {
+                foreach (var hint in ArenaCandidates(frame.Tiles)
+                    .Where(t => !active.Any(r => r.Tile && r.Matches(t.Path))).Take(3))
+                    if (hint.Grid is { } p && Inside(p))
+                        staticTargets.Add(new(Cell(p), "Арена ?", "boss", "tile", hint.Path));
+            }
             // Number before filtering against live objects and the route limit.
             // Coordinates stay fixed while the player moves around this instance.
             var groups = staticTargets.Select((target, index) => (target, index))
@@ -105,7 +129,7 @@ public sealed class Poe1Goals
         }
 
         var chosen = targets.Concat(staticTargets).OrderBy(t => t.Kind != "custom").ThenBy(t => t.Source == "tile")
-            .ThenBy(t => t.Kind != "exit")
+            .ThenBy(t => t.Kind != "boss").ThenBy(t => t.Kind != "exit")
             .Where(t => t.Source != "tile" || t.Kind == "custom" || !targets.Any(o =>
                 o.Source == "object" && o.Kind == t.Kind && Math.Abs(o.Cell.X-t.Cell.X) <= 16 &&
                 Math.Abs(o.Cell.Y-t.Cell.Y) <= 16))

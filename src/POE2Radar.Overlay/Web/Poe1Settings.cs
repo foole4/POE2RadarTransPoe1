@@ -44,6 +44,7 @@ public sealed record Poe1Settings
     public bool HideDoodads { get; init; } = true;
     public bool ExitRoute { get; init; } = true;
     public bool AllExits { get; init; } = true;
+    public bool ArenaHints { get; init; }
     public bool Bosses { get; init; } = true;
     public bool LocalRoutesOnly { get; init; }
     public bool Labels { get; init; }

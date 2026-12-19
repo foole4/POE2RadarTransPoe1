@@ -74,6 +74,15 @@
         "end": "0x8",
         "capacityEnd": "0x10"
       },
+      "experimentalRooms": {
+        "status": "Гипотеза для сверки с mapReference. Смещение AreaGraphs в Area неизвестно. В дампе vectorOffset задаёт кандидата относительно Area.",
+        "graph.roomsVector": "0x58",
+        "room.stride": "0x38",
+        "room.minXY_i32": "0x08",
+        "room.maxXY_i32": "0x10",
+        "room.nameCandidate": "UTF16 по [[room]+0x8]",
+        "units": "тайлы"
+      },
       "tile.file_ptr": "0x8",
       "file.path_ptr": "0x8",
       "file.pathLength_i32": "0x18",

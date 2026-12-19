@@ -275,6 +275,23 @@ public partial class DevPlugin
             inventories = Rows("Player", () => server.PlayerInventories, 256, Holder),
             guildInventories = Rows("Guild", () => server.GuildInventories, 256, Holder),
             npcInventories = Rows("NPC", () => server.NPCInventories, 64, Holder),
+            // Optional reference data for comparing the native radar with the same instance.
+            mapReference = !deep ? null : Safe("MapReference", () => new
+            {
+                area = Fields(state.Data.CurrentArea,"Id Name"),
+                graphs = Rows("AreaGraphs", () => state.Data.AreaGraphs, 64, graph => new
+                {
+                    rooms = Rows("Rooms", () => graph.Rooms, 1024, room => new
+                    {
+                        room.Name, minX = room.MinCoord.X, minY = room.MinCoord.Y,
+                        maxX = room.MaxCoord.X, maxY = room.MaxCoord.Y
+                    })
+                }),
+                tiles = Rows("Tiles", () => state.Data.Tiles, 65536, tile => new
+                {
+                    tile.Name, tile.Path, x = tile.Coordinate.X, y = tile.Coordinate.Y
+                })
+            }),
             layoutHints = Safe("LayoutHints", () => LayoutHints(deep)),
             details, errors, truncated, finished = DateTimeOffset.UtcNow
         };

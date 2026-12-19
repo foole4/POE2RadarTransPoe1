@@ -5,6 +5,8 @@ public sealed partial class Poe1Live
     int dimensionsOffset;
     long tileRetry;
     IReadOnlyList<Dot> tiles = [];
+    string?[] rawTiles = [];
+    byte[] packedTerrain = [];
     string tileStatus = "";
 
     // A tile table describes the entire generated zone, including distant, unloaded objects.
@@ -12,6 +14,7 @@ public sealed partial class Poe1Live
     IReadOnlyList<Dot> ReadTiles(nint area, int width, int height)
     {
         int count = width * height;
+        rawTiles = new string?[count];
         var vector = area + dimensionsOffset + 16;
         var first = Ptr(vector);
         long bytes = Ptr(vector + 8) - first;
@@ -23,24 +26,25 @@ public sealed partial class Poe1Live
         tileStatus = $"stride={stride},unreadable";
         if (read(first, data) != bytes) return [];
 
-        var cache = new Dictionary<nint, string>();
+        var cache = new Dictionary<nint, (string Raw, string Path)>();
         var groups = new Dictionary<string, List<(int tx, int ty)>>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < count; i++)
         {
             var file = (nint)BitConverter.ToInt64(data, i * stride + 8);
             if (file < 0x10000 || file >= 0x7FFFFFFFFFFF) continue;
-            if (!cache.TryGetValue(file, out var path))
+            if (!cache.TryGetValue(file, out var entry))
             {
                 var name = file + 8;
-                path = Text(Ptr(name), Value<int>(name + 16)).Replace('\\', '/');
-                if (!path.StartsWith("Metadata/", StringComparison.OrdinalIgnoreCase) ||
-                    path.Any(char.IsControl) || path.Contains('�')) path = "";
+                var normalized = Text(Ptr(name), Value<int>(name + 16)).Replace('\\', '/');
+                if (!normalized.StartsWith("Metadata/", StringComparison.OrdinalIgnoreCase) ||
+                    normalized.Any(char.IsControl) || normalized.Contains('�')) normalized = "";
                 // A multi-cell feature may have a distinct .tdtx:N-y:N suffix per cell.
-                int suffix = path.IndexOf(".tdtx:", StringComparison.OrdinalIgnoreCase);
-                if (suffix >= 0) path = path[..(suffix + 4)];
-                cache[file] = path;
+                int suffix = normalized.IndexOf(".tdtx:", StringComparison.OrdinalIgnoreCase);
+                cache[file] = entry = (normalized, suffix >= 0 ? normalized[..(suffix + 4)] : normalized);
             }
+            var path = entry.Path;
             if (path.Length == 0) continue;
+            rawTiles[i] = entry.Raw;
             if (!groups.TryGetValue(path, out var cells)) groups[path] = cells = [];
             cells.Add((i % width, i / width));
         }

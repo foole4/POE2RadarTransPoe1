@@ -160,6 +160,17 @@ header a{color:var(--gold)}header{flex-wrap:wrap}
 <label><input type="checkbox" data-key="exitRoute">Выходы</label>
 <label><input type="checkbox" data-key="allExits">Все выходы вместо ближайшего</label>
 <label><input type="checkbox" data-key="bosses">Боссы</label>
+<label><input type="checkbox" data-key="arenaHints">Искать арену по тайлам</label>
+</div>
+<div class="hint">При включённых «Боссах» и отсутствии тайла босса в справочнике радар предложит до трёх маршрутов «Арена ?» по именам файлов. Возможны ложные совпадения.</div>
+<div class="toolbar modes">
+<button id="dumpMap">Скачать дамп карты</button>
+<button id="dumpBoss">Я у босса · скачать и показать тайлы</button>
+<small role="status" id="dumpInfo"></small>
+</div>
+<div id="bossChoices" hidden>
+<p class="hint">Ближайшие тайлы к отметке игрока. Лучше выбрать уникальный для карты вход на арену. Проверьте путь и нажмите «Добавить».</p>
+<div id="bossTiles"></div>
 </div>
 <div id="targets" class="key"></div>
 <p class="hint">Нажмите «Выход №1 ?», чтобы подставить тайл в форму. Знак «?» означает предположение по имени файла. Фиолетовый маркер может обозначать также портал или путевую точку.</p>
@@ -338,6 +349,55 @@ function closestPart(tile,point){
   }
   return {part:best,distance:Math.sqrt(d2)};
 }
+function nearbyPaths(point){
+    const byPath=new Map();
+    for(const t of tiles){
+      const near=closestPart(t,point),old=byPath.get(t.path);
+      if(!old||near.distance<old.distance)
+        byPath.set(t.path,{...near,t,n:(old?.n||0)+1});
+      else old.n++;
+    }
+    return [...byPath.values()].sort((a,b)=>a.distance-b.distance);
+}
+function offerBossTiles(point,id){
+  const list=$('bossTiles');
+  list.replaceChildren();
+  for(const {t,distance,n} of nearbyPaths(point).slice(0,8)){
+    const row=document.createElement('div'),btn=document.createElement('button'),
+      info=document.createElement('small'),name=document.createElement('code');
+    row.className='rule';btn.textContent='В справочник';
+    btn.onclick=()=>{
+      if(saving||mapZone!==id||!frame?.code)return;
+      if(editing&&!confirm('Отменить редактирование и добавить новую цель?'))return;
+      clearForm();$('ruleKind').value='boss';chooseSource(t.path,true,'Босс');
+    };
+    info.textContent=distance.toFixed(1)+' кл. до части · мест на карте '+n;
+    name.textContent=t.path;row.append(btn,info,name);list.append(row);
+  }
+  $('bossChoices').hidden=!list.childElementCount;
+}
+async function dumpMap(boss){
+  const info=$('dumpInfo'),id=mapZone,code=frame?.code;
+  if(!frame?.width||!code){info.textContent='Дождитесь загрузки карты';return}
+  $('dumpBoss').disabled=$('dumpMap').disabled=true;
+  info.textContent='Подготовка JSON…';
+  try{
+    const response=await fetch('/api/map-dump?id='+encodeURIComponent(id)+'&boss='+(boss?1:0),{cache:'no-store'});
+    if(!response.ok)throw Error(response.status===409?'Карта сменилась. Повторите выгрузку.':'Ошибка выгрузки');
+    const blob=await response.blob();
+    const data=boss?JSON.parse(await blob.text()):null;
+    const link=document.createElement('a');
+    link.href=URL.createObjectURL(blob);
+    link.download='poe1-map-'+code+(boss?'-boss-':'-')+Date.now()+'.json';
+    link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+    if(id!==mapZone)return;
+    if(boss)offerBossTiles(data.player,id);
+    info.textContent='Отправлено в загрузки · '+code+(boss?' · отметка '+data.player.x.toFixed(1)+' / '+data.player.y.toFixed(1):'')+(tiles.length?'':' · тайлы пока не прочитаны');
+  }catch(e){info.textContent=e.message}
+  finally{$('dumpBoss').disabled=$('dumpMap').disabled=false}
+}
+$('dumpMap').onclick=()=>dumpMap(false);
+$('dumpBoss').onclick=()=>dumpMap(true);
 let exitKey='';
 function exitCandidates(){
   const exits=(frame.exits||[]).map(e=>{
@@ -363,14 +423,7 @@ function exitCandidates(){
     title.title=exit.path;
     if(exit.color)title.style.color=exit.color;
     group.append(title);
-    const byPath=new Map();
-    for(const t of tiles){
-      const near=closestPart(t,exit),old=byPath.get(t.path);
-      if(!old||near.distance<old.distance)
-        byPath.set(t.path,{...near,t,n:(old?.n||0)+1});
-      else old.n++;
-    }
-    const sorted=[...byPath.values()].sort((a,b)=>a.distance-b.distance);
+    const sorted=nearbyPaths(exit);
     for(const {t,part,distance,n} of sorted.slice(0,5)){
       const row=document.createElement('div'),btn=document.createElement('button'),
         info=document.createElement('small'),name=document.createElement('code');
@@ -859,6 +912,7 @@ async function poll(){
     frame=await get('/state');
     const id=frame.session+'-'+frame.generation;
     if(id!==mapZone){
+      $('bossChoices').hidden=true;$('dumpInfo').textContent='';
       $('routeFocus').value='';mapZone=id;resetCamera();selected=null;$('pick').hidden=true;parts.clear();
     }
     const newKey=id+'-'+frame.tileCount;

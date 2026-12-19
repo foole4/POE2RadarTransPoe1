@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using POE2Radar.Core.Game;
+using POE2Radar.Core.Pathfinding;
 using XY = System.Numerics.Vector2;
 
 namespace POE2Radar.Overlay.Web;
@@ -178,6 +179,34 @@ public sealed class Poe1Server : IDisposable
                         x = d.Grid?.X, y = d.Grid?.Y,
                         distance = d.Grid is { } p ? XY.Distance(p, frame.Grid) : (float?)null
                     })
+                });
+                break;
+            case "/api/map-dump":
+                if (frame?.Map is not { } terrain || req.QueryString["id"] != $"{session}-{frame.Generation}")
+                {
+                    ApiServer.Write(ctx,409,"{}");
+                    break;
+                }
+                static object Location(Poe1Live.Dot d) => new { d.Path, x = d.Grid?.X, y = d.Grid?.Y };
+                var paths = frame.RawTiles.OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+                var indexes = paths.Select((p,i) => (p,i)).ToDictionary(pair => pair.p, pair => pair.i);
+                Send(new
+                {
+                    schema = "poe1-map-v1", exportedUtc = DateTimeOffset.UtcNow,
+                    instance = $"{session}-{frame.Generation}", frame.Code, frame.Name,
+                    player = new { x = frame.Grid.X, y = frame.Grid.Y, nearBoss = req.QueryString["boss"] == "1" },
+                    terrain = new { terrain.Width, terrain.Height, bytesPerRow = (terrain.Width+1)/2,
+                        encoding = "base64, row-major, low nibble even x, nonzero walkable", data = frame.PackedTerrain },
+                    tiles = new { columns = terrain.Width/23, rows = terrain.Height/23, size = 23,
+                        frame.TileStatus, paths, missing = terrain.Width/23*(terrain.Height/23) - frame.RawTiles.Count(p => p != null),
+                        rowMajor = frame.RawTiles.Select(p => p == null ? -1 : indexes[p]),
+                        clusters = frame.Tiles.Select(d => new { d.Path, x = d.Grid?.X, y = d.Grid?.Y,
+                            parts = d.Parts?.Select(p => new { x = p.X, y = p.Y }) }) },
+                    experimentalRoomsInTiles = frame.Rooms,
+                    arenaCandidates = Poe1Goals.ArenaCandidates(frame.Tiles).Select(Location),
+                    knownExits = frame.KnownExits.Select(Location), frame.Route, frame.Routes,
+                    observedObjects = frame.Objects.Select(d => new { d.Path, x = d.Grid?.X, y = d.Grid?.Y,
+                        d.Rarity, d.Hp, d.MaxHp })
                 });
                 break;
             case "/api/tiles" when frame != null && req.QueryString["id"] == $"{session}-{frame.Generation}":
