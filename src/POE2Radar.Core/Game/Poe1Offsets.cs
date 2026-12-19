@@ -9,6 +9,8 @@ public static class Poe1Offsets
     {
         public const int InGameUi = 0x290, AlternateUi = 0xBE8, Hover = 0x840;
         public const int Ground = 0x728, HoveredLabel = 0x500;
+        public const int Children = 0xC0, Parent = 0x1E0;
+        public const int Position = 0x144, Size = 0x268;
         public const int GroundChildIndex = 6;
         public const int GroupCount = 2;
         // Candidate layout of visible rows. Accept only when the element and

@@ -22,7 +22,7 @@ input[type=search]{font:inherit;border-radius:5px;border:1px solid #604f3a;paddi
 <p>Рамки видны в активном окне игры, даже когда карта и мини-оверлей скрыты. Включите игровые подписи и вернитесь в игру.</p>
 <main id="cards"></main>
 <section><h2>Проверка и управление</h2>
-<p>Источник — память клиента PoE1 Steam. Для калибровки закройте панели и наведите мышь на центр названия предмета. Статус и время чтения показаны в разделе «Экранные надписи».</p>
+<p>Источник — память клиента PoE1 Steam. Включите подписи в игре. Радар ищет их автоматически, пока окно игры активно. Статус и время чтения показаны в разделе «Экранные надписи».</p>
 <p><label><input id="testFrame" type="checkbox" disabled> Контрольная рамка TEST вверху игрового окна</label></p>
 <p>Рамка TEST проверяет только отрисовку. Сначала убедитесь, что цветные рамки совпадают с реальными подписями.</p>
 <label><input id="hotkeys" type="checkbox" disabled> Разрешить клики по видимым рамкам</label>
@@ -31,11 +31,14 @@ input[type=search]{font:inherit;border-radius:5px;border:1px solid #604f3a;paddi
 <p>Каждый клик ждёт подтверждения наведения. Не двигайте мышь во время серии.
 Счётчик показывает отправленные клики. Поднятие предмета зависит также от расстояния и отклика игры.</p>
 <p>F6 — по одному клику на каждую видимую подпись лута. F7 — один клик по ближайшей к курсору подписи объекта. Повторное нажатие или Esc останавливает очередь. Работает при закрытой карте и включённых рамках соответствующей группы. Закройте меню и инвентарь перед нажатием.</p></section>
-<section><h2>Предметы на земле и Waypoint</h2>
-<p>Объекты зоны видны здесь независимо от рамок. X и Y указаны в клетках карты. Справочное имя относится к типу предмета, точное имя редкого предмета зависит от его свойств.</p>
+<section><h2>Загруженные объекты зоны</h2>
+<p>Лут, переходы, Waypoint, NPC и сундуки видны здесь и без экранной подписи. X и Y указаны в клетках карты. Справочное имя относится к типу предмета, точное имя редкого предмета зависит от его свойств.</p>
 <input type="search" id="search" placeholder="Имя, Metadata или Art/2DItems/…" aria-label="Поиск предмета">
 <small id="itemCounts"></small><div id="drops"></div></section>
-<section><h2>Экранные надписи</h2><p id="status"></p><small id="counts"></small><div id="list"></div></section>
+<section><h2>Экранные надписи</h2><p id="status"></p><small id="counts"></small><div id="list"></div>
+<details><summary id="outsideCount"></summary>
+<p>Сюда попадают и частично видимые подписи. Рамка появится, когда вся надпись окажется в игровой области. Клики по этому списку отключены.</p>
+<div id="outside"></div></details></section>
 <script>
 const $=id=>document.getElementById(id);
 let options,version=0,pending=Promise.resolve(),timer;
@@ -74,7 +77,7 @@ function items(){
   const loot=nearby.filter(o=>o.item);
   const found=nearby.filter(o=>[o.path,o.displayName,o.item?.icon,o.item?.metadata].some(t=>t?.toLowerCase().includes(q)));
   $('itemCounts').textContent='Предметов '+loot.length+' · имён баз '+loot.filter(o=>o.item.baseName).length+
-    ' · иконок '+loot.filter(o=>o.item.icon).length+' · Waypoint '+(nearby.length-loot.length)+' · показано '+found.length;
+    ' · иконок '+loot.filter(o=>o.item.icon).length+' · прочих объектов '+(nearby.length-loot.length)+' · показано '+found.length;
   $('drops').replaceChildren(...found.map(o=>{
     const line=document.createElement('div');
     function add(tag,text){
@@ -112,14 +115,18 @@ async function poll(){
     $('status').textContent=data.pluginStatus;
     const labels=data.labels,loot=labels.filter(l=>l.loot).length;
     $('counts').textContent='Подписи '+(labels.length-loot)+' · лут '+loot;
-    $('list').replaceChildren(...labels.map(l=>{
+    const outside=data.offscreenLabels||[];
+    $('outsideCount').textContent='За границей игровой области · '+outside.length;
+    function row(l){
       const line=document.createElement('div');
       line.style.color=options[l.loot?'loot':'signs'].color;
       line.textContent=l.source+' · '+(l.loot?'Лут':'Объект')+' · '+(l.text||'текст не прочитан')+
         ' · центр X '+Math.round(l.x+l.width/2)+' Y '+Math.round(l.y+l.height/2)+
         ' · '+Math.round(l.width)+' × '+Math.round(l.height)+' px · '+l.path;
       return line;
-    }));
+    }
+    $('list').replaceChildren(...labels.map(row));
+    $('outside').replaceChildren(...outside.map(row));
   }catch{$('status').textContent='Нет связи с радаром'}
   setTimeout(poll,500);
 }

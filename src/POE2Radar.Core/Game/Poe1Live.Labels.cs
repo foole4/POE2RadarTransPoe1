@@ -28,6 +28,7 @@ public sealed partial class Poe1Live
         return false;
     }
 
+    public ScreenLabel[] OffscreenLabels { get; private set; } = [];
     public string LabelStatus { get; private set; } = "Ожидание";
     long nextLabels;
     // Candidate PoE1 layouts. Accept a list only after matching a label node
@@ -171,6 +172,7 @@ public sealed partial class Poe1Live
 
     public ScreenLabel[] ReadLabels(long now, int width, int height, XY? cursor = null)
     {
+        OffscreenLabels = [];
         var state = LabelState;
         if (width <= 0 || height <= 0 || state == 0 || zone.Area == 0 ||
             Ptr(state + Area) != zone.Area || entityPaths.Count == 0)
@@ -182,7 +184,9 @@ public sealed partial class Poe1Live
         if (direct != null)
         {
             LabelStatus = GroundStatus;
-            return ReadArea() == zone.Area ? direct : [];
+            if (ReadArea() == zone.Area) return direct;
+            OffscreenLabels = [];
+            return [];
         }
         if (labelList == null && now >= nextLabels)
         {

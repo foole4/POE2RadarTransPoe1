@@ -8,7 +8,7 @@ namespace POE2Radar.Overlay.Web;
 // Only the render loop reads the game. HTTP requests get a complete, immutable frame.
 public sealed class Poe1Server : IDisposable
 {
-    sealed record Snapshot(Poe1Live.Frame? Frame, string Status, bool MapOpen, string PluginStatus, Poe1Live.ScreenLabel[] Labels);
+    sealed record Snapshot(Poe1Live.Frame? Frame, string Status, bool MapOpen, string PluginStatus, Poe1Live.ScreenLabel[] Labels, Poe1Live.ScreenLabel[] OffscreenLabels);
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict
@@ -26,7 +26,7 @@ public sealed class Poe1Server : IDisposable
     public IReadOnlyList<POE2Radar.Core.Pathfinding.GoalRule> Goals => catalog.Rules;
     readonly string origin;
     readonly string session = Guid.NewGuid().ToString("N");
-    volatile Snapshot snapshot = new(null, "Waiting", false, "", []);
+    volatile Snapshot snapshot = new(null, "Waiting", false, "", [], []);
     volatile Poe1Settings settings = new();
     public Poe1Settings Settings => settings;
     public string Url => origin + "/";
@@ -55,8 +55,8 @@ public sealed class Poe1Server : IDisposable
         }
     }
 
-    public void Publish(Poe1Live.Frame? frame, string status, bool mapOpen, string pluginStatus = "", Poe1Live.ScreenLabel[]? labels = null)
-        => snapshot = new(frame, status, mapOpen, pluginStatus, labels ?? []);
+    public void Publish(Poe1Live.Frame? frame, string status, bool mapOpen, string pluginStatus = "", Poe1Live.ScreenLabel[]? labels = null, Poe1Live.ScreenLabel[]? offscreenLabels = null)
+        => snapshot = new(frame, status, mapOpen, pluginStatus, labels ?? [], offscreenLabels ?? []);
 
     public void Start()
     {
@@ -143,8 +143,8 @@ public sealed class Poe1Server : IDisposable
             case "/api/plugins":
                 Send(new
                 {
-                    prefs.Plugins, view.PluginStatus, view.Labels,
-                    nearby = frame?.Objects.Where(o => o.Item != null || o.Path.EndsWith("/Waypoint",StringComparison.OrdinalIgnoreCase))
+                    prefs.Plugins, view.PluginStatus, view.Labels, view.OffscreenLabels,
+                    nearby = frame?.Objects.Where(o => o.Item != null || Poe1Settings.Category(o.Path) is "transition" or "npc" or "chest")
                         .Select(o => new { o.Path, o.DisplayName, o.Item, gridX = o.Grid?.X, gridY = o.Grid?.Y,
                             distance = o.Grid is { } p ? XY.Distance(frame.Grid,p) : (float?)null })
                         .OrderBy(o => o.distance ?? float.MaxValue)

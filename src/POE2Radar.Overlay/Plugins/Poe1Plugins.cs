@@ -27,6 +27,7 @@ internal sealed class Poe1Plugins
 {
     readonly IPoe1Plugin[] modules = [new LabelPlugin("signs",false),new LabelPlugin("loot",true)];
     public Poe1Live.ScreenLabel[] Labels { get; private set; } = [];
+    public Poe1Live.ScreenLabel[] OffscreenLabels { get; private set; } = [];
     public long FrameStart { get; private set; }
     uint? generation;
     string previousStatus = "";
@@ -38,6 +39,7 @@ internal sealed class Poe1Plugins
         {
             generation = zone;
             Labels = [];
+            OffscreenLabels = [];
             previousStatus = "";
         }
         if (!modules.Any(m => m.Enabled(options))) { Status = "Рамки отключены"; return; }
@@ -49,6 +51,7 @@ internal sealed class Poe1Plugins
         FrameStart = System.Diagnostics.Stopwatch.GetTimestamp();
         Labels = live.ReadLabels(now, width, height, Native.OverlayNative.GetCursorPos(out var mouse)
             ? new System.Numerics.Vector2(mouse.X-left,mouse.Y-top) : null);
+        OffscreenLabels = live.OffscreenLabels;
         var ms = System.Diagnostics.Stopwatch.GetElapsedTime(FrameStart).TotalMilliseconds;
         Status = previousStatus = $"{live.LabelStatus} · чтение подписей {ms:F2} мс";
     }

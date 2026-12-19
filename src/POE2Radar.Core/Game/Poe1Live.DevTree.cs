@@ -82,7 +82,7 @@ public sealed partial class Poe1Live
                 treeOffset = Hex(frame.TreeOffset), gridOffset = Hex(frame.GridOffset),
                 mapWidth = frame.Map?.Width, mapHeight = frame.Map?.Height, frame.TileStatus, labelList
             },
-            entities, ui, comparison, groundUi = InspectGroundAnchors(state,inspecting),
+            entities, ui, comparison, OffscreenLabels, groundUi = InspectGroundAnchors(state,inspecting),
             tiles = frame.Tiles.Select(t => new { t.Path, gridX = t.Grid?.X, gridY = t.Grid?.Y,
                 parts = t.Parts?.Select(p => new { p.X, p.Y }).ToArray() }).ToArray(),
             labels = labels.Select(l => new { element = Hex(l.Element), entity = Hex(l.Entity),

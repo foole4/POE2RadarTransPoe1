@@ -145,7 +145,7 @@ internal static class Poe1Radar
                         log.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {lastInput} · {plugins.Status}{sampleInfo}");
                     }
                     site.Publish(frame, live.Status, toggle.Open, plugins.Status + sampleInfo +
-                        (settings.Plugins.Hotkeys ? " · " + input.Status : ""), plugins.Labels);
+                        (settings.Plugins.Hotkeys ? " · " + input.Status : ""), plugins.Labels, plugins.OffscreenLabels);
                     if (!tracked)
                     {
                         if (visible) panel.Draw(null, null, site.Settings, false);

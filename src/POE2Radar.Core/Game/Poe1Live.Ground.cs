@@ -17,6 +17,7 @@ public sealed partial class Poe1Live
 
     void ResetGround()
     {
+        OffscreenLabels = [];
         groundTree = null;
         nextGroundSearch = 0;
         sizeField = positionField = -1;
@@ -233,26 +234,48 @@ public sealed partial class Poe1Live
         var raised=ChildrenOf(tree.Hovered,tree.Vector,tree.Stride,4096);
         if (normal==null || raised==null) { ResetGround(); return []; }
         var elements=normal.Concat(raised).Where(x=>AddressOk(x)).ToHashSet();
-        var hover=Ptr(tree.Container+Ui.HoveredLabel);
-        bool pointing=hover!=0 && Ptr(state+Ui.Hover)==hover && raised.Contains(hover);
         var prefix=$"PoE1 UI +{tree.Root:X} → +{Ui.Ground:X} · Children +{tree.Vector:X} · Parent +{tree.Parent:X} · элементов {elements.Count}";
         GroundStatus=prefix;
         if (elements.Count==0) return [];
         var data=new byte[0x440];
-        var sample=pointing ? hover : elements.First();
-        if (read(sample,data)!=data.Length) return [];
-        if (positionField<0 || clientHeight!=height)
-            FindGeometry(tree,width,height,data,pointing ? cursor : null);
+        float right=width, bottom=height;
+        if (tree.Vector==Ui.Children && tree.Parent==Ui.Parent)
+        {
+            // Both layers share the viewport. No sample, cursor or raised child is required.
+            var view=Value<XY>(tree.Container+Ui.Size);
+            if (!(view.Y>=400 && view.Y<=10000 && view.X>0 && view.X<=16000) ||
+                Value<XY>(tree.Normal+Ui.Size)!=view ||
+                !(view.X*height/view.Y>width*.25f && view.X*height/view.Y<=width+2))
+            {
+                GroundStatus=prefix+" · ожидание размеров области UI";
+                return [];
+            }
+            sizeField=Ui.Size;
+            positionField=Ui.Position;
+            unit=height/view.Y;
+            right=Math.Min(width,view.X*unit);
+        }
+        else
+        {
+            // Retain interactive discovery only for other layouts.
+            if (positionField<0 || clientHeight!=height)
+            {
+                var hover=Ptr(tree.Container+Ui.HoveredLabel);
+                bool pointing=hover!=0 && Ptr(state+Ui.Hover)==hover && raised.Contains(hover);
+                if (read(pointing ? hover : elements.First(),data)!=data.Length) return [];
+                FindGeometry(tree,width,height,data,pointing ? cursor : null);
+            }
+            if (sizeField>=0)
+            {
+                var view=Value<XY>(tree.Container+sizeField)*unit;
+                if (!Valid(view)) return [];
+                right=Math.Min(right,view.X);
+                bottom=Math.Min(bottom,view.Y);
+            }
+        }
         var owners=GroundOwners(tree.Container,elements);
         var output=new List<ScreenLabel>();
-        float right=width, bottom=height;
-        if (sizeField>=0)
-        {
-            var view=Value<XY>(tree.Container+sizeField)*unit;
-            if (!Valid(view)) return [];
-            right=Math.Min(right,view.X);
-            bottom=Math.Min(bottom,view.Y);
-        }
+        var outside=new List<ScreenLabel>();
         int texts=0;
         foreach (var el in elements)
         {
@@ -271,16 +294,18 @@ public sealed partial class Poe1Live
             }
             else if (tree.Parent is not (0xB8 or 0x140 or 0x148) ||
                 !TryBox(el,width,height,tree.Parent,out pos,out size)) continue;
-            if (!(pos.X>=0 && pos.Y>=0 && size.X>=6 && size.Y>=5 && size.X<width*.8f &&
-                size.Y<height*.3f && pos.X+size.X<=right && pos.Y+size.Y<=bottom)) continue;
-            if (Metadata(entity)!=path) continue;
-            output.Add(new(path,path.Equals(Ui.WorldItem,StringComparison.OrdinalIgnoreCase),
+            if (!(size.X>=6 && size.Y>=5 && size.X<width*.8f && size.Y<height*.3f) ||
+                !float.IsFinite(pos.X) || !float.IsFinite(pos.Y) || pos==XY.Zero ||
+                Metadata(entity)!=path) continue;
+            bool inside=pos.X>=0 && pos.Y>=0 && pos.X+size.X<=right && pos.Y+size.Y<=bottom;
+            (inside ? output : outside).Add(new(path,path.Equals(Ui.WorldItem,StringComparison.OrdinalIgnoreCase),
                 pos.X,pos.Y,size.X,size.Y){ Entity=entity,Element=el,Text=text,Source="PoE1 UI" });
         }
-        GroundStatus=prefix+$" · текстов {texts} · связей {owners.Count(x=>x.Value!=0)} · рамок {output.Count}"+
+        GroundStatus=prefix+$" · текстов {texts} · связей {owners.Count(x=>x.Value!=0)} · рамок {output.Count} · вне области {outside.Count}"+
             (positionField>=0 ? $" · XY +{positionField:X} · размер +{sizeField:X}" :
              sizeField<0 ? " · размер не определён" : " · наведите курсор на игровую надпись");
         if (Ptr(state+tree.Root)!=tree.UiAddress || Ptr(tree.UiAddress+Ui.Ground)!=tree.Container) return [];
-        return output.Count==0 ? null : output.ToArray();
+        OffscreenLabels=outside.ToArray();
+        return output.Count==0 && outside.Count==0 && positionField<0 ? null : output.ToArray();
     }
 }
