@@ -47,10 +47,14 @@ templates = []
 indices = {}
 groups = collections.defaultdict(list)
 translations = {}
+affix_types = {}
 for key, mod in load('mods').items():
     if mod['domain'] not in ('item','flask','crafted','unveiled','jewel','abyss_jewel',
                              'affliction_jewel','tincture','area','brequel_graft','watchstone'):
         continue
+    # Classification does not depend on translation or tier eligibility.
+    if mod['generation_type'] in ('prefix','suffix'):
+        affix_types[key] = mod['generation_type']
     stats = tuple(x['id'] for x in mod['stats'])
     parts = []
     pos = 0
@@ -82,4 +86,4 @@ tags = {tag for rows in families for _,_,weights in rows for tag,_ in weights}
 bases = {k:[tag for tag in v['tags'] if tag in tags] for k,v in load('base_items').items()
          if v['domain'] in ('item','flask','jewel','abyss_jewel','tincture')}
 write('POE2Radar.Overlay/Web/Poe1Affixes.json', dict(version='3.30.0.6', templates=templates,
-      translations=translations, families=families, bases=bases))
+      translations=translations, families=families, bases=bases, affixTypes=affix_types))

@@ -230,6 +230,21 @@ function affixText(mod){
  if(match&&a!=null&&b!=null)return 'Добавляет '+a+'–'+b+' '+(match[1]==='Physical'?'физического урона':'урона '+element[match[1]])+' к атакам';
  return null
 }
+function affixGroups(mods){
+ const groups=new Map([
+  ['Собственные свойства',[]],['Префиксы',[]],['Суффиксы',[]],
+  ['Другие явные свойства',[]],['Зачарования',[]],['Прочие свойства',[]]
+ ]);
+ for(const mod of mods){
+  const type=reference?.affixTypes?.[mod.id];
+  let name='Прочие свойства';
+  if(mod.vector===0xC0)name='Собственные свойства';
+  if(mod.vector===0xF0)name='Зачарования';
+  if(mod.vector===0xD8)name=type==='prefix'?'Префиксы':type==='suffix'?'Суффиксы':'Другие явные свойства';
+  groups.get(name).push(mod)
+ }
+ return [...groups].filter(([,items])=>items.length)
+}
 function describe(n){
  const it=n.item,p=it.properties,path=it.path.split('/'),info=el('div',null,'info '+toneFor(it));
  const head=el('div',null,'nameplate');
@@ -249,14 +264,9 @@ function describe(n){
  block([p?.level?'Уровень предмета · '+p.level:'',p?.required?'Требуется уровень '+p.required:'']);
  if(p?.identified===false)block(['Не опознано'],'unidentified');
  else if(p?.affixes?.length){
-  const groups=new Map();
-  for(const mod of p.affixes){
-   if(!groups.has(mod.vector))groups.set(mod.vector,[]);
-   groups.get(mod.vector).push(modLine(it,mod))
-  }
-  for(const [vector,lines] of groups){
+  for(const [name,mods] of affixGroups(p.affixes)){
    const band=el('div',null,'band affix');
-   band.append(el('div',({192:'Собственные свойства',216:'Явные свойства',240:'Зачарования'})[vector]||'Свойства','modgroup'),...lines);
+   band.append(el('div',name,'modgroup'),...mods.map(mod=>modLine(it,mod)));
    info.append(band)
   }
  }
@@ -326,7 +336,10 @@ function itemButton(n,compact){
   hide();const dialog=$('card');
   $('full').replaceChildren(describe(n));
   const raw=el('details');raw.append(el('summary','Ключи Mods и исходные значения'));
-  for(const m of n.item.properties?.affixes||[])raw.append(el('code',hex(m.vector)+' · '+m.id+' · '+(m.values?.join(', ')||'—')));
+  for(const [name,mods] of affixGroups(n.item.properties?.affixes||[])){
+   raw.append(el('div',name,'modgroup'));
+   for(const m of mods)raw.append(el('code',hex(m.vector)+' · '+m.id+' · '+(m.values?.join(', ')||'—')))
+  }
   $('rawmods').replaceChildren(...(raw.children.length>1?[raw]:[]));
   $('meta').textContent=n.item.path;$('art').textContent=n.item.icon||'';
   dialog.showModal()
