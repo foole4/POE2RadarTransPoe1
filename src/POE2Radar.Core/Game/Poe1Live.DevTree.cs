@@ -1,4 +1,5 @@
 using System.Text;
+using UiFields = POE2Radar.Core.Game.Poe1Offsets.Ui;
 using XY = System.Numerics.Vector2;
 
 namespace POE2Radar.Core.Game;
@@ -78,6 +79,7 @@ public sealed partial class Poe1Live
                 module = Hex(moduleBase), slot = Hex(Slot), game = Hex(game), currentOffset = Hex(Current),
                 current = Hex(current), state = Hex(state), areaOffset = Hex(Area), area = Hex(area),
                 info = Hex(Ptr(area + Info)), infoOffset = Hex(Info),
+                panelCandidates = PanelCandidates(state),
                 playerOffset = Hex(Character), player = Hex(zone.Player), gridX = frame.Grid.X, gridY = frame.Grid.Y,
                 treeOffset = Hex(frame.TreeOffset), gridOffset = Hex(frame.GridOffset),
                 mapWidth = frame.Map?.Width, mapHeight = frame.Map?.Height, frame.TileStatus, labelList
@@ -87,6 +89,17 @@ public sealed partial class Poe1Live
                 parts = t.Parts?.Select(p => new { p.X, p.Y }).ToArray() }).ToArray(),
             labels = labels.Select(l => new { element = Hex(l.Element), entity = Hex(l.Entity),
                 l.Text, l.Path, l.Loot, l.Source, l.X, l.Y, l.Width, l.Height }).ToArray()
+        };
+    }
+
+    object PanelCandidates(nint state)
+    {
+        var root = Ptr(state + UiFields.InGameUi);
+        string Link(int offset) => Hex(root == 0 ? 0 : Ptr(root + offset));
+        return new {
+            inGameUi = Hex(root), inventory = Link(UiFields.Inventory), inventoryAlias = Link(UiFields.InventoryAlias),
+            stash = Link(UiFields.Stash), guildStash = Link(UiFields.GuildStash),
+            npc = Link(UiFields.NpcDialog), rewards = Link(UiFields.Rewards), skillBar = Link(UiFields.SkillBar)
         };
     }
 

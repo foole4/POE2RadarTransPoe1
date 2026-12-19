@@ -32,8 +32,6 @@ public partial class DevPlugin
             }
         if (ui.StashElement?.IsVisible == true && ui.StashElement.VisibleStash is { IsVisible: true } stash)
             yield return ("Stash", stash);
-        if (ui.GuildStashElement?.IsVisible == true && ui.GuildStashElement.VisibleStash is { IsVisible: true } guild)
-            yield return ("Guild Stash", guild);
     }
 
     private void DrawPanelFrames()
@@ -43,6 +41,15 @@ public partial class DevPlugin
             _panelError = "";
             var ui = GameController.IngameState?.IngameUi;
             if (ui == null) return;
+            GuildScan guild = null;
+            try { guild = FindGuildItems(ui,false); }
+            catch (Exception ex) { _panelError = "Guild: " + ex.GetType().Name; }
+            if (guild != null)
+            {
+                _panelError = $"Guild: loaded {guild.Loaded}, visible nodes {guild.Visited}, frames {guild.Hits.Count}, errors {guild.Failed}";
+                foreach (var hit in guild.Hits)
+                    if (hit.Cell.IsVisible) Graphics.DrawFrame(hit.Cell.GetClientRectCache, Settings.FrameColor, 2);
+            }
             foreach (var (_, grid) in OpenGrids(ui))
                 foreach (var cell in grid.VisibleInventoryItems.Take(600))
                     if (cell?.IsVisible == true && cell.Item?.Address > 0)
@@ -211,6 +218,17 @@ public partial class DevPlugin
                     box = Rect(c), item = Gem(c.Item) })
             }),
             stash = Safe("Stash", () => Fields(ui.StashElement,"IsVisible IndexVisibleStash")),
+            guildScan = Safe("GuildScan", () => {
+                var scan = FindGuildItems(ui,true);
+                if (scan == null) return null;
+                return new {
+                    scan.Index, scan.Loaded, scan.Visited, scan.Candidates, scan.Failed, scan.Limited,
+                    hits = scan.Hits.Select(hit => new {
+                        address = Id(hit.Cell.Address), hit.Source, box = Safe("GuildRect", () => Rect(hit.Cell)),
+                        item = Safe("GuildItem", () => Gem(hit.Item))
+                    }).ToArray()
+                };
+            }),
             guild = Safe("Guild", () => Fields(ui.GuildStashElement,"IsVisible IndexVisibleStash")),
             tabs = Rows("Tabs", () => server.PlayerStashTabs, 500, t => Fields(t,tab)),
             guildTabs = Rows("GuildTabs", () => server.GuildStashTabs, 500, t => Fields(t,tab)),

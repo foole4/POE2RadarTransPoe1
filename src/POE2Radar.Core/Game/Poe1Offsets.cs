@@ -11,6 +11,9 @@ public static class Poe1Offsets
         public const int Ground = 0x728, HoveredLabel = 0x500;
         public const int Children = 0xC0, Parent = 0x1E0;
         public const int Position = 0x144, Size = 0x268;
+        // Candidate direct references from two captures of the same Steam session.
+        public const int Inventory = 0x668, InventoryAlias = 0x578, Stash = 0x670, GuildStash = 0x678;
+        public const int NpcDialog = 0x820, Rewards = 0x830, SkillBar = 0x4C0;
         public const int GroundChildIndex = 6;
         public const int GroupCount = 2;
         // Candidate layout of visible rows. Accept only when the element and

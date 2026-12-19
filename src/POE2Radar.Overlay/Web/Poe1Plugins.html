@@ -34,7 +34,7 @@ input[type=search]{font:inherit;border-radius:5px;border:1px solid #604f3a;paddi
 <section>
 <h2>Персонаж и панели · снимок</h2>
 <p>Выберите JSON из DevTree → Save panels &amp; skills. Файл читается в браузере и не отправляется на сервер. Состояние в момент записи, без автообновления.</p>
-<input id="panelFile" type="file" accept=".json">
+<label>Один снимок или два для сравнения эффектов <input id="panelFile" type="file" accept=".json" multiple></label>
 <p id="panelTime"></p><div id="panelReport" style="overflow-wrap:anywhere"></div>
 </section>
 <section><h2>Загруженные объекты зоны</h2>
@@ -53,9 +53,12 @@ $('panelFile').onchange=async function(){
   $('panelTime').textContent='';
   if(!file)return;
   try{
-    if(file.size>32*1024*1024)throw Error();
-    const d=JSON.parse(await file.text());
-    if(d.schema!=='poe1-panels/1')throw Error();
+    const files=Array.from(this.files);
+    if(files.length>2||files.some(f=>f.size>32*1024*1024))throw Error();
+    const shots=await Promise.all(files.map(async f=>JSON.parse(await f.text())));
+    if(shots.some(s=>s.schema!=='poe1-panels/1'||!Number.isFinite(Date.parse(s.started))))throw Error();
+    shots.sort((a,b)=>Date.parse(a.started)-Date.parse(b.started));
+    const d=shots.at(-1);
     const name=i=>i?.name||i?.path?.split('/').pop()||'—';
     const gem=i=>name(i)+(i?.gem?.Level!=null?' ур. '+i.gem.Level:'');
     function group(title,rows,format){
@@ -70,6 +73,31 @@ $('panelFile').onchange=async function(){
       }
     }
     $('panelTime').textContent=new Date(d.started).toLocaleString()+(d.truncated?' · часть записей пропущена из-за лимита':'')+' · ошибок чтения '+(d.errors?.length??0);
+    if(shots.length===2){
+      const old=shots[0],note=document.createElement('p');
+      note.textContent='Сравнение с '+new Date(old.started).toLocaleString()+'. Списки ниже относятся к последнему снимку.';
+      target.append(note);
+      if(old.hidden||d.hidden||!d.player||old.player!==d.player||old.ui!==d.ui||!Array.isArray(old.buffs)||!Array.isArray(d.buffs)||[...old.buffs,...d.buffs].some(b=>!b?.Name)){
+        note.textContent+=' Для сравнения нужны полные списки эффектов одного персонажа в одном сеансе с открытыми адресами.';
+      }else{
+        const changes=[];
+        for(const key of new Set([...old.buffs,...d.buffs].map(b=>b.Name))){
+          const a=old.buffs.filter(b=>b.Name===key),b=d.buffs.filter(b=>b.Name===key);
+          const title=(b[0]||a[0]).DisplayName||key;
+          if(a.length!==b.length)changes.push(title+' · экземпляров '+a.length+' → '+b.length);
+          if(a.length===1&&b.length===1)for(const k of ['Charges','BuffCharges','BuffStacks'])
+            if(a[0][k]!=null&&b[0][k]!=null&&a[0][k]!==b[0][k])changes.push(title+' · '+k+' '+a[0][k]+' → '+b[0][k]);
+        }
+        group('Изменения эффектов',changes,String);
+      }
+    }
+    if(d.guildScan){
+      const g=d.guildScan;
+      group('Guild Stash · вкладка '+g.index+' · загружено во всех контейнерах '+g.loaded+' · узлов '+g.visited+' · ошибок '+g.failed+(g.limited?' · достигнут лимит':'')+' · рамок',g.hits,
+        h=>gem(h.item)+' · '+h.source+(h.box?' · X '+Math.round(h.box.x)+' Y '+Math.round(h.box.y):''));
+    }else if(d.guild?.IsVisible===false){
+      const hint=document.createElement('p');hint.textContent='Guild Stash закрыто в момент снимка. Загруженные предметы гильдии показаны отдельно.';target.append(hint);
+    }
     group('Эффекты',d.buffs,b=>[b.DisplayName||b.Name,'Charges '+(b.Charges??'—'),'BuffCharges '+(b.BuffCharges??'—'),'Стаков '+(b.BuffStacks??'—'),'Таймер '+(b.Timer??'—')].join(' · '));
     group('Умения',d.skills,s=>[s.Name||s.InternalName||s.Id,s.IsOnSkillBar?'Слот '+s.SkillSlotIndex:'',s.IsOnCooldown?'Перезарядка':'','Применений '+(s.RemainingUses??'—'),'Стоимость '+(s.Cost??'—')].filter(Boolean).join(' · '));
     group('Открытые слоты и панели',d.grids,g=>[g.panel,...(g.cells||[]).map(c=>gem(c?.item)+' ['+(c?.cell?.InventPosX??'?')+', '+(c?.cell?.InventPosY??'?')+']')].join('\n'));
@@ -80,7 +108,7 @@ $('panelFile').onchange=async function(){
         ...(h.items||[]).map(i=>[gem(i?.item),...(i?.gems||[]).map(g=>'гнездо '+g?.socket+' — '+gem(g?.item))].join(' · '))].join('\n'));
     group('Диалоги и награды',d.panels?.filter(p=>p?.panel?.IsVisible&&['NPC','Rewards'].includes(p.name)),p=>[p.name,...p.children.map(c=>c.text||(c.item?gem(c.item):'')).filter(Boolean)].join('\n'));
     group('Ошибки чтения',d.errors,String);
-  }catch{target.replaceChildren();$('panelTime').textContent='Нужен файл poe1-exileapi-panels-*.json до 32 МБ.'}
+  }catch{target.replaceChildren();$('panelTime').textContent='Выберите один или два файла poe1-exileapi-panels-*.json до 32 МБ каждый.'}
 };
 let options,version=0,pending=Promise.resolve(),timer;
 function save(){
