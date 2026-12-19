@@ -136,6 +136,8 @@ internal static class Poe1Radar
                             KnownExits = goals.Exits
                         };
                     bool tracked = active && window.TrackGameWindow(hwnd);
+                    plugins.UpdatePanels(live,now,frame?.Generation,tracked,window.Width,window.Height,settings.Panels);
+                    site.Panels = plugins.Panels;
                     plugins.Update(live, now, frame?.Generation, tracked && frame != null, window.Width, window.Height, settings.Plugins, window.OriginX, window.OriginY);
                     input.Tick(hwnd,tracked && !toggle.Open,frame?.Generation,Environment.TickCount64,
                         window.OriginX,window.OriginY,window.Width,window.Height,plugins.Labels,settings.Plugins,plugins.FrameStart,live);
@@ -157,6 +159,10 @@ internal static class Poe1Radar
                     if (now >= nextReport)
                     {
                         nextReport = now + 2000;
+                        if (plugins.Panels is { } ui)
+                            Report($"Panels {ui.Status} flags={ui.FlagOffset:X} nodes={ui.Nodes.Length} " +
+                                $"visible={ui.Nodes.Count(n=>n.IsVisible==true)} items={ui.Nodes.Count(n=>n.Item!=null)} " +
+                                $"failed={ui.Failed} limited={ui.Limited} read={ui.ReadMs:F1}ms {ui.PlayerStatus}");
                         Report(frame == null ? live.Status :
                             $"{frame.Code} grid={frame.Grid} tree=+0x{frame.TreeOffset:X} objects={frame.Objects.Count} " +
                             $"located={frame.Objects.Count(o => o.Grid != null)} gridVector=+0x{frame.GridOffset:X} " +
@@ -226,12 +232,19 @@ internal static class Poe1Radar
                     rt.DrawText("TEST  /  PoE 1 Overlay",font,new Rect(x+12,70,180,20),brush,DrawTextOptions.Clip);
                 }
                 if (status != null && f != null)
+                {
+                    plugins.DrawPanels(settings.Panels,(node,style) =>
+                    {
+                        brush.Color=Color(style.Color);
+                        rt.DrawRectangle(new Vortice.RawRectF(node.X,node.Y,node.X+node.Width,node.Y+node.Height),brush,style.Size);
+                    });
                     plugins.Draw(settings.Plugins, (label, color, thickness) =>
                     {
                         brush.Color = Color(color);
                         rt.DrawRectangle(new Vortice.RawRectF(label.X-2,label.Y-2,
                             label.X+label.Width+2,label.Y+label.Height+2),brush,thickness);
                     });
+                }
             }
             finally { rt.EndDraw(); }
             window.Present();

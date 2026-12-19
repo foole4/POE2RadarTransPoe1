@@ -14,6 +14,8 @@ public static class Poe1Offsets
         // Candidate direct references from two captures of the same Steam session.
         public const int Inventory = 0x668, InventoryAlias = 0x578, Stash = 0x670, GuildStash = 0x678;
         public const int NpcDialog = 0x820, Rewards = 0x830, SkillBar = 0x4C0;
+        public const int Purchase = 0x840, Atlas = 0x6A0, World = 0x6D8, Options = 0xBA0, League = 0xE00;
+        public const int Item = 0x450;
         public const int GroundChildIndex = 6;
         public const int GroupCount = 2;
         // Candidate layout of visible rows. Accept only when the element and

@@ -13,6 +13,27 @@ public sealed record Poe1PluginOptions
     public bool Valid() => LootIntervalMs is >= 50 and <= 500 && Poe1Settings.StyleValid(Signs,6) && Poe1Settings.StyleValid(Loot,6);
 }
 
+public sealed record Poe1PanelOptions
+{
+    public bool Enabled { get; init; }
+    public bool Absolute { get; init; }
+    public string[] Muted { get; init; } = [];
+    public int Flags { get; init; }
+    public int Interval { get; init; } = 350;
+    public Dictionary<string,Poe1Style> Styles { get; init; } = new()
+    {
+        ["panel"]=new("#849bbd",1,false), ["item"]=new("#5ee8bf",2),
+        ["slot"]=new("#92bafa",1,false), ["text"]=new("#ffcd78",1),
+        ["tab"]=new("#79beff",2), ["subtab"]=new("#d3a3ff",2),
+        ["switch"]=new("#ef94bb",2), ["map"]=new("#ffd07c",1,false),
+        ["page"]=new("#b5e08c",1,false), ["node"]=new("#8d969e",1,false)
+    };
+    public bool Valid() => Muted is { Length: <=16 } && Muted.All(n=>n is { Length: >0 and <=32 }) && Interval is >=150 and <=3000 &&
+        (Flags==0 || Flags is >=0x100 and <=0x260 && Flags%4==0) &&
+        Styles is { Count:10 } && new Poe1PanelOptions().Styles.Keys.All(k=>
+            Styles.TryGetValue(k,out var style) && Poe1Settings.StyleValid(style,5));
+}
+
 public sealed record Poe1Settings
 {
     public bool Panel { get; init; } = true;
@@ -39,6 +60,7 @@ public sealed record Poe1Settings
         ["other"] = new("#D7D3C7", 2)
     };
 
+    public Poe1PanelOptions Panels { get; init; } = new();
     public Poe1PluginOptions Plugins { get; init; } = new();
     public bool DetailedMonsters { get; init; } = true;
     public Dictionary<string,Poe1Style> Monsters { get; init; } = new()
@@ -61,7 +83,7 @@ public sealed record Poe1Settings
 
     public bool Show(Poe1Live.Dot dot) => Show(dot.Path) && Style(dot).Visible;
 
-    public bool Valid() => Plugins?.Valid() == true && Monsters is {Count:6} &&
+    public bool Valid() => Panels?.Valid() == true && Plugins?.Valid() == true && Monsters is {Count:6} &&
         new Poe1Settings().Monsters.Keys.All(k => Monsters.TryGetValue(k,out var m) && StyleValid(m,14)) &&
         Scale is >= .1f and <= 5 && PanelScale is >= .5f and <= 6 &&
         OffsetX is >= -1500 and <= 1500 && OffsetY is >= -1500 and <= 1500 &&

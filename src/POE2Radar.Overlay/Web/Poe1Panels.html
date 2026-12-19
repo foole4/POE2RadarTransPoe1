@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PoE 1 · Интерфейс и предметы</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1450px;padding:24px;color-scheme:dark;background:#100f0e;color:#f5ead5;font:15px/1.5 "Segoe UI",sans-serif;accent-color:#73d6bc}
+header,nav,.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}a,strong,summary{color:#efc783}a{text-decoration:none}
+h1,h2{font-family:Georgia,serif;font-weight:400;margin:10px 0}h2{font-size:21px}p,small,code{color:#bdb19e}small,code{display:block;overflow-wrap:anywhere}code{font-size:12px}
+section,details{border:1px solid #42382e;border-radius:10px;padding:16px;background:#1a1816;margin:14px 0}
+button,select,input{font:inherit;background:#110f0d;padding:7px 11px;border:1px solid #554737;color:inherit;border-radius:6px;max-width:100%}
+button,summary,select,input[type=checkbox],input[type=color]{cursor:pointer}button:hover,button.on{background:#403323;border-color:#ceac75}
+button.on{color:#ffdc9e}input[type=checkbox]{width:17px;height:17px;vertical-align:middle}input[type=color]{padding:2px;width:44px}
+input[type=number]{width:85px}#styles,.grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr))}
+#styles label{flex:1}.grid article{padding:10px;background:#100f0e;border-radius:6px;overflow-wrap:anywhere}.grid b{color:#83dfc1}
+#search{flex:1;min-width:180px}.scroll{overflow:auto;max-height:65vh}table{border-collapse:collapse;text-align:left;width:100%;font-variant-numeric:tabular-nums}th,td{padding:9px;border-bottom:1px solid #393129;vertical-align:top}th{position:sticky;top:0;background:#26221e;white-space:nowrap}td{overflow-wrap:anywhere;min-width:88px}tr:hover{background:#262220}
+.yes,#save{color:#82e2bf}.no{color:#aca193}.unknown,#warn{color:#f6ae78}.spacer{flex:1}
+#chips{margin:14px 0}#chips button{font-size:13px}summary{cursor:pointer}#status{color:#efd7ad}
+@media(max-width:650px){body{padding:10px}section{padding:10px}h1{font-size:25px}}
+</style>
+<header><nav><a href="/">← Радар</a><a href="/plugins">Плагины</a></nav><span id="save" role="status">Подключение…</span></header>
+<h1>Интерфейс и предметы</h1>
+<section>
+<div class="row"><label><input type="checkbox" id="enabled" disabled> Читать панели игры</label>
+<label>Интервал, мс <input type="number" min="150" max="3000" step="50" id="interval"></label>
+<span class="spacer"></span><button id="pause">Пауза просмотра</button><button id="dump" disabled>Сохранить JSON</button></div>
+<p id="status">Ожидание снимка</p><small id="warn"></small>
+<div id="chips" class="row"></div>
+<small>Экспериментальный режим. Переключитесь в игру и откройте окно. При возврате в браузер сохраняется последний снимок. JSON может содержать текст диалогов, названия вкладок и предметов.</small>
+</section>
+<details><summary>Рамки в игре и калибровка</summary>
+<p>Галочка включает рамки группы. Справа — цвет и толщина в пикселях. Подсветка панелей не участвует в F6 и F7.</p>
+<div id="styles"></div>
+<p>Окна с подсветкой</p><div class="row" id="windowList"></div>
+<hr><div class="row"><label>Позиции <select id="absolute"><option value="0">От родителя</option><option value="1">От окна игры</option></select></label>
+<label>Поле видимости <select id="flags"></select></label></div>
+<p id="flagsInfo"></p><small>Сравните IsVisible с открытым и закрытым инвентарём. True учитывает родителей. Знак ? означает, что состояние не удалось прочитать. При неверных рамках попробуйте другую систему координат. Кандидаты поля флагов зависят от версии игры.</small>
+</details>
+<section>
+<nav id="modes"><button data-mode="items" class="on">Предметы</button><button data-mode="gear">Экипировка</button><button data-mode="tabs">Вкладки и папки</button><button data-mode="ui">Все элементы</button><button data-mode="player">Баффы и умения</button></nav>
+<div id="filters" class="row" style="margin:16px 0"><select id="panel"><option value="">Все окна</option></select>
+<select id="visibility"><option value="">Любая видимость</option><option value="true">IsVisible True</option><option value="false">IsVisible False</option><option value="?">Неизвестно</option></select>
+<input type="search" placeholder="Имя, гем, путь, Metadata…" id="search"></div>
+<div id="layouts"></div><p id="summary"></p><div id="content"></div><div class="row" id="pager"><button id="prev">←</button><span id="page"></span><button id="next">→</button></div>
+</section>
+<script>
+const $=s=>document.getElementById(s), el=(tag,text,cls)=>{let e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
+let options,snap,paused=false,mode='items',page=0,serial=0,queue=Promise.resolve(),lastTime='';
+const kinds={panel:'Окна',slot:'Слоты',item:'Предметы',text:'Тексты',tab:'Вкладки',subtab:'Подвкладки',switch:'Переключатели',map:'Узлы карты',page:'Содержимое вкладок',node:'Другие элементы'};
+const panels=['Inventory','Stash','Guild Stash','NPC','Rewards','Purchase','Atlas','Waypoint','League','Affinities','Skills'];
+const hex=x=>'0x'+x.toString(16).toUpperCase(),vis=v=>v==null?'?':v?'True':'False',tone=v=>v==null?'unknown':v?'yes':'no';
+function save(){
+ if(!options)return;
+ const id=++serial,body=JSON.stringify(options);
+ $('save').textContent='Сохранение…';
+ queue=queue.then(async()=>{try{
+  const r=await fetch('/api/panels',{method:'POST',headers:{'Content-Type':'application/json'},body});
+  if(!r.ok)throw Error();if(id===serial)$('save').textContent='Сохранено';
+ }catch{if(id===serial)$('save').textContent='Не удалось сохранить настройки'}});
+}
+function init(data){
+ options=data;$('save').textContent='Подключено';
+ for(const p of panels){
+  $('panel').add(new Option(p,p));
+  const label=el('label'),box=el('input');box.type='checkbox';box.checked=!options.muted.includes(p);
+  box.onchange=()=>{options.muted=options.muted.filter(n=>n!==p);if(!box.checked)options.muted.push(p);save()};
+  label.append(box,' '+p);$('windowList').append(label);
+ }
+ $('flags').add(new Option('Автоматически',0));
+ for(let i=256;i<=608;i+=4)$('flags').add(new Option(hex(i),i));
+ for(const key of ['enabled','interval','flags','absolute']){
+  const input=$(key);input.disabled=false;
+  if(key==='enabled')input.checked=options.enabled;else input.value=+options[key];
+  input.onchange=()=>{
+   if(key==='interval')input.value=Math.max(150,Math.min(3000,Math.round(+input.value||350)));
+   options[key]=key==='enabled'?input.checked:key==='absolute'?!!+input.value:+input.value;save();
+  }
+ }
+ for(const [k,label] of Object.entries(kinds)){
+  const s=options.styles[k],box=el('div',null,'row'),check=el('input'),color=el('input'),size=el('select'),name=el('label');
+  check.type='checkbox';check.checked=s.visible;name.append(check,' '+label);color.type='color';color.value=s.color;
+  for(let i=1;i<=5;i++)size.add(new Option(i+' px',i));size.value=s.size;
+  check.onchange=color.onchange=size.onchange=()=>{s.visible=check.checked;s.color=color.value;s.size=+size.value;save()};
+  box.append(name,color,size);$('styles').append(box);
+ }
+}
+function effectCards(){
+ $('summary').textContent='Поля компонентов требуют проверки. '+(snap?.playerStatus||'');
+ const grid=el('div',null,'grid');
+ for(const b of snap?.buffs||[]){
+  let c=el('article');c.append(el('b',b.name),el('small','Заряды? '+(b.charges??'—')+' · Осталось? '+(b.seconds==null?'—':b.seconds.toFixed(1)+' с')));grid.append(c)
+ }
+ for(const s of snap?.skills||[]){
+  const c=el('article');c.append(el('strong',s.name),el('small','Умение #'+s.id+' · Использований? '+(s.uses??'—')));grid.append(c)
+ }
+ if(!grid.childElementCount)grid.append(el('p','Нет подтверждённых записей. Пустой список не доказывает отсутствие эффектов.'));
+ $('content').replaceChildren(grid)
+}
+function layouts(rows){
+ const groups=new Map();
+ for(const n of rows){
+  if(n.column==null||!n.item||!n.columns||!n.rows)continue;
+  const key=n.panel+' · '+(n.slot||n.path.split('/').slice(0,-1).join('/'));
+  if(!groups.has(key))groups.set(key,[]);
+  groups.get(key).push(n);
+ }
+ for(const [key,items] of groups){
+  const cols=items[0].slot==='Рюкзак'?12:Math.max(...items.map(n=>n.column+n.columns));
+  const count=items[0].slot==='Рюкзак'?5:Math.max(...items.map(n=>n.row+n.rows));
+  if(cols>24||count>24||items.length<2&&items[0].slot!=='Рюкзак')continue;
+  const grid=el('div'),title=el('strong',key),info=el('p','Выберите предмет для просмотра. Границы построены по найденным ячейкам.');
+  grid.style.cssText='display:grid;gap:2px;margin-top:10px;max-width:'+cols*52+'px;grid-template-columns:repeat('+cols+',minmax(0,1fr));grid-template-rows:repeat('+count+',1fr);aspect-ratio:'+cols+'/'+count;
+  for(let i=0;i<cols*count;i++){
+   const c=el('div');c.style.cssText='border:1px solid #403a30;background:#141311;grid-column:'+(1+i%cols)+';grid-row:'+(1+Math.floor(i/cols));grid.append(c)
+  }
+  for(const n of items){
+   const name=n.item.name,button=el('button',name.split(' ').map(w=>w[0]).join('').slice(0,3));
+   button.style.cssText='z-index:1;overflow:hidden;font-size:12px;padding:0;background:#19352f;border-color:#438c7d;grid-column:'+(1+n.column)+' / span '+n.columns+';grid-row:'+(1+n.row)+' / span '+n.rows;
+   button.title=name+' · X '+n.column+' Y '+n.row;
+   button.onclick=()=>{info.textContent=button.title+' · '+n.item.path};
+   grid.append(button)
+  }
+  $('layouts').append(title,grid,info)
+ }
+}
+function render(){
+ $('layouts').replaceChildren();
+ const player=mode==='player';$('filters').style.display=$('pager').style.display=player?'none':'flex';
+ if(player)return effectCards();
+ const all=snap?.nodes||[],q=$('search').value.trim().toLowerCase(),v=$('visibility').value,p=$('panel').value;
+ const match=n=>mode==='ui'||(mode==='items'&&n.item)||(mode==='gear'&&n.panel==='Inventory'&&n.slot&&n.slot!=='Рюкзак'&&(n.item||n.kind==='slot'))||(mode==='tabs'&&['tab','subtab','switch','page'].includes(n.kind));
+ let rows=all.filter(n=>match(n)&&(!p||n.panel===p)&&(!v||vis(n.isVisible).toLowerCase()===v)&&(!q||JSON.stringify(n).toLowerCase().includes(q)));
+ if(mode==='gear')rows=rows.filter(n=>n.item||!rows.some(o=>o.slot===n.slot&&o.item));
+ if(mode==='items')layouts(rows);
+ if(mode==='tabs'){
+  rows.sort((a,b)=>a.panel.localeCompare(b.panel)||a.y-b.y||a.x-b.x);
+  for(const name of ['Stash','Guild Stash','Purchase']){
+   const group=rows.filter(n=>n.panel===name&&n.isVisible);
+   if(!group.length)continue;
+   const card=el('article');card.append(el('strong',name));
+   for(const kind of ['tab','subtab','switch','page']){
+    const cells=group.filter(n=>n.kind===kind&&(kind==='page'||n.text));
+    if(cells.length)card.append(el('p',kinds[kind]+' · '+cells.map(n=>n.text||n.path).join('  /  ')))
+   }
+   $('layouts').append(card)
+  }
+ }
+ const pages=Math.max(1,Math.ceil(rows.length/100));page=Math.min(page,pages-1);
+ $('page').textContent=(page+1)+' / '+pages;$('prev').disabled=!page;$('next').disabled=page+1>=pages;
+ $('summary').textContent=rows.length+' записей · координаты ячеек и гнёзд с нуля · прочерк означает, что данных нет';
+ if(!rows.length){$('content').replaceChildren(el('p','Нет совпадений. Откройте нужное окно в игре или выберите «Все элементы» и проверьте видимость.'));return}
+ const scroll=el('div',null,'scroll'),table=el('table'),head=el('tr');
+ for(const t of ['Окно и путь','IsVisible','Элемент / предмет','Ячейка X, Y','Экран X, Y · px'])head.append(el('th',t));
+ table.append(head);
+ for(const n of rows.slice(page*100,page*100+100)){
+  let tr=el('tr'),a=el('td',n.panel),b=el('td',vis(n.isVisible),tone(n.isVisible)),c=el('td'),it=n.item;
+  a.append(el('code',n.path||'корень'));if(n.slot)a.append(el('strong',n.slot));
+  b.append(el('small','Локально '+vis(n.local)));
+  c.append(el('strong',it?.name||n.text||kinds[n.kind]));
+  if(it){
+   c.append(el('small','Количество? '+(it.stack??'—')+' · '+it.source));
+   for(const g of [it.gem,...it.gems].filter(Boolean))c.append(el('div',(g.socket>=0?'Гнездо '+g.socket+' · '+g.name+' · ':'')+'ур. '+(g.level??'?')+' · опыт '+(g.experience??'—'),'yes'));
+   c.append(el('code',it.path));if(it.icon)c.append(el('code',it.icon))
+  }else if(n.text)c.append(el('small',kinds[n.kind]));
+  const cell=el('td',n.column==null?'—':n.column+', '+n.row);
+  if(n.columns!=null)cell.append(el('small',n.columns+' × '+n.rows));
+  const screen=el('td',Math.round(n.x)+', '+Math.round(n.y));screen.append(el('small',Math.round(n.width)+' × '+Math.round(n.height)));
+  tr.append(a,b,c,cell,screen);table.append(tr)
+ }
+ scroll.append(table);const previous=$('content').firstChild?.scrollTop||0;$('content').replaceChildren(scroll);scroll.scrollTop=previous
+}
+function update(data){
+ snap=data;$('dump').disabled=!snap;
+ $('chips').replaceChildren();$('warn').textContent='';$('flagsInfo').textContent='';
+ if(snap){
+  const all=snap.nodes;
+  $('status').textContent=new Date(snap.time).toLocaleTimeString()+' · '+snap.status+' · '+snap.readMs.toFixed(1)+' мс · элементов '+all.length+' · предметов '+all.filter(n=>n.item).length;
+  $('warn').textContent=[snap.limited?'Часть дерева пропущена по лимиту':'',snap.failed?'Не прочитано узлов или ссылок '+snap.failed:'',snap.flagOffset==null?'Видимость неизвестна':''].filter(Boolean).join(' · ');
+  $('flagsInfo').textContent='Используется '+(snap.flagOffset==null?'—':hex(snap.flagOffset))+' · кандидаты '+(snap.flagCandidates.map(hex).join(', ')||'не найдены');
+  for(const name of panels){
+   const n=all.find(x=>x.panel===name&&x.kind==='panel'),button=el('button',name+' · '+vis(n?.isVisible),tone(n?.isVisible));
+   button.onclick=()=>{$('panel').value=name;$('visibility').value='';$('search').value='';select('ui')};$('chips').append(button)
+  }
+ }else $('status').textContent=options.enabled?'Вернитесь в игру для чтения':'Чтение выключено';
+ render()
+}
+function select(m){mode=m;page=0;for(const b of $('modes').children)b.classList.toggle('on',b.dataset.mode===m);render()}
+for(const b of $('modes').children)b.onclick=()=>select(b.dataset.mode);
+for(const k of ['panel','visibility','search'])$(k).oninput=()=>{page=0;render()};
+$('prev').onclick=()=>{page--;render()};$('next').onclick=()=>{page++;render()};
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Продолжить':'Пауза просмотра';if(!paused)lastTime=''};
+$('dump').onclick=()=>{if(!snap)return;const a=el('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({schema:'poe1-native-panels/1',snapshot:snap},null,2)],{type:'application/json'}));a.download='poe1-native-panels-'+Date.now()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
+async function poll(){
+ try{
+  if(!paused){
+   const r=await fetch('/api/panels',{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json();
+   if(!options)init(d.options);
+   const time=d.snapshot?.time||String(d.options.enabled);
+   if(!paused&&time!==lastTime){update(d.snapshot);lastTime=time}
+  }
+ }catch{$('status').textContent='Нет связи с радаром';lastTime=''}
+ setTimeout(poll,650)
+}
+poll();
+</script></html>

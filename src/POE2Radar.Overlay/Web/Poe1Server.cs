@@ -13,7 +13,7 @@ public sealed class Poe1Server : IDisposable
     {
         NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict
     };
-    static readonly string Page = ReadPage("Poe1.html"), PluginPage = ReadPage("Poe1Plugins.html");
+    static readonly string Page = ReadPage("Poe1.html"), PluginPage = ReadPage("Poe1Plugins.html"), PanelsPage = ReadPage("Poe1Panels.html");
     static string ReadPage(string name)
     {
         using var reader = new StreamReader(typeof(Poe1Server).Assembly.GetManifestResourceStream(name)!);
@@ -26,6 +26,7 @@ public sealed class Poe1Server : IDisposable
     public IReadOnlyList<POE2Radar.Core.Pathfinding.GoalRule> Goals => catalog.Rules;
     readonly string origin;
     readonly string session = Guid.NewGuid().ToString("N");
+    public volatile Poe1Live.PanelSnapshot? Panels;
     volatile Snapshot snapshot = new(null, "Waiting", false, "", [], []);
     volatile Poe1Settings settings = new();
     public Poe1Settings Settings => settings;
@@ -94,7 +95,7 @@ public sealed class Poe1Server : IDisposable
         }
         ctx.Response.Headers["X-Frame-Options"] = "DENY";
         ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
-        if (req.HttpMethod == "POST" && path is "/api/settings" or "/api/landmarks" or "/api/plugins")
+        if (req.HttpMethod == "POST" && path is "/api/settings" or "/api/landmarks" or "/api/plugins" or "/api/panels")
         {
             if (req.Headers["Origin"] != origin || req.ContentType?.Split(';')[0] != "application/json" ||
                 req.ContentLength64 < 1 || req.ContentLength64 > (path == "/api/landmarks" ? 8388608 : 1048576))
@@ -115,7 +116,12 @@ public sealed class Poe1Server : IDisposable
             }
             // Each page owns its settings, so an older map tab cannot undo plug-in changes.
             Poe1Settings next;
-            if (path == "/api/plugins")
+            if (path == "/api/panels")
+            {
+                var options = JsonSerializer.Deserialize<Poe1PanelOptions>(req.InputStream, Json) ?? throw new JsonException();
+                next = settings with { Panels = options };
+            }
+            else if (path == "/api/plugins")
             {
                 var options = JsonSerializer.Deserialize<Poe1PluginOptions>(req.InputStream, Json) ?? throw new JsonException();
                 next = settings with { Plugins = options };
@@ -123,7 +129,7 @@ public sealed class Poe1Server : IDisposable
             else
             {
                 var submitted = JsonSerializer.Deserialize<Poe1Settings>(req.InputStream, Json) ?? throw new JsonException();
-                next = submitted with { Plugins = settings.Plugins };
+                next = submitted with { Plugins = settings.Plugins, Panels = settings.Panels };
             }
             if (!next.Valid()) { ApiServer.Write(ctx, 400, "{}"); return; }
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
@@ -139,6 +145,8 @@ public sealed class Poe1Server : IDisposable
         var prefs = settings;
         switch (path)
         {
+            case "/panels": ApiServer.WriteHtml(ctx, PanelsPage); break;
+            case "/api/panels": Send(new { options = prefs.Panels, snapshot = Panels }); break;
             case "/plugins": ApiServer.WriteHtml(ctx, PluginPage); break;
             case "/api/plugins":
                 Send(new

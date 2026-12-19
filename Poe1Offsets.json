@@ -326,6 +326,65 @@
         "scaleMode": "0xB0",
         "size": "parent offset + 0x50"
       }
+    },
+    "nativePanels": {
+      "source": "Poe1Live.Panels.cs, Poe1Live.PanelItems.cs. Для проверки в игре через /panels. Все смещения ниже экспериментальные.",
+      "visibility": {
+        "localMask": "0x800",
+        "activeMaskHint": "0x2000",
+        "autoSearch": "0x1E8..0x260, шаг 4",
+        "rule": "Локальный флаг и флаги всех родителей. При неизвестной видимости рамка не рисуется."
+      },
+      "Inventory.children[3]": {
+        "20": "Helm",
+        "21": "Amulet",
+        "23": "RWeapon",
+        "24": "LWeapon",
+        "25": "RWeaponSwap",
+        "26": "LWeaponSwap",
+        "27": "Chest",
+        "28": "LRing",
+        "29": "RRing",
+        "31": "Gloves",
+        "32": "Belt",
+        "33": "Boots",
+        "34": "Flask",
+        "35": "PlayerInventory"
+      },
+      "cell": {
+        "item": [
+          "0x450",
+          "0x380"
+        ],
+        "widthCandidate": "0x458",
+        "heightCandidate": "0x45C"
+      },
+      "Sockets.socketedEntities": "0x30, 6 указателей с шагом 8",
+      "SkillGem.levelCandidates": [
+        "0x2C",
+        "0x1C",
+        "0x24",
+        "0x34"
+      ],
+      "SkillGem.relativeToLevel": {
+        "experience": "-4",
+        "previous": "+4",
+        "next": "+8"
+      },
+      "Stack.count": "0x18",
+      "Buffs.vectorSearch": "0x10..0x300",
+      "Buff": {
+        "definition": "0x8",
+        "maxTime": "0x18",
+        "timer": "0x1C",
+        "charges": "0x42"
+      },
+      "Actor.skillVectorSearch": "0x300..0xA00",
+      "ActorSkill": {
+        "id": "0x10",
+        "effects": "0x18",
+        "uses": "0x84"
+      }
     }
   },
   "interpretation": [

@@ -56,6 +56,40 @@ internal sealed class Poe1Plugins
         Status = previousStatus = $"{live.LabelStatus} · чтение подписей {ms:F2} мс";
     }
 
+    public Poe1Live.PanelSnapshot? Panels { get; private set; }
+    uint? panelZone;
+    Poe1PanelOptions? lastOptions;
+    long nextPanels;
+    public void UpdatePanels(Poe1Live live,long now,uint? zone,bool active,int width,int height,Poe1PanelOptions options)
+    {
+        if (!options.Enabled || zone==null || panelZone!=zone || lastOptions!=options ||
+            active && Panels is { } previous && (previous.Width!=width || previous.Height!=height))
+        {
+            Panels=null;
+            nextPanels=0;
+            panelZone=zone;
+            lastOptions=options;
+        }
+        if (!active) { nextPanels=0; return; }
+        if (!options.Enabled || zone==null || now<nextPanels) return;
+        Panels=live.ReadPanels(width,height,options.Flags,options.Absolute);
+        nextPanels=Environment.TickCount64+options.Interval;
+    }
+
+    public void DrawPanels(Poe1PanelOptions options,Action<Poe1Live.PanelNode,Poe1Style> outline)
+    {
+        if (!options.Enabled || Panels is not { } view) return;
+        int drawn=0;
+        foreach (var node in view.Nodes)
+        {
+            if (options.Muted.Contains(node.Panel) || node.IsVisible!=true || node.Width<3 || node.Height<3 ||
+                node.X<0 || node.Y<0 || node.X+node.Width>view.Width+1 || node.Y+node.Height>view.Height+1 ||
+                !options.Styles.TryGetValue(node.Kind,out var style) || !style.Visible) continue;
+            outline(node,style);
+            if (++drawn==1200) break;
+        }
+    }
+
     public void Draw(Poe1PluginOptions options, Action<Poe1Live.ScreenLabel,string,int> outline)
     {
         foreach (var module in modules)
