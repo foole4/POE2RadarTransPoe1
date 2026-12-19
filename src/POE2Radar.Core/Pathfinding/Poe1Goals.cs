@@ -65,6 +65,36 @@ public sealed class Poe1Goals
             .OrderByDescending(g => g.Score).ThenBy(g => g.Group.Count()).SelectMany(g => g.Group);
     }
 
+    // Two Crater layouts shared this walkability pattern around the boss.
+    // Blank.tdt alone would match hundreds of unrelated cells.
+    static Target? CraterHint(Poe1Live.Frame frame)
+    {
+        if (frame.Code != "MapWorldsTribunal" || frame.Map is not { Width: 1495, Height: 1495 } map ||
+            frame.RawTiles.Count != 65 * 65 || frame.RawTiles[16 * 65 + 54] != "Metadata/Terrain/Blank.tdt")
+            return null;
+
+        const int x = 1260, y = 375;
+        string[] mask = [
+            "......###",
+            "........#",
+            "........#",
+            ".........",
+            ".........",
+            ".........",
+            ".##......",
+            ".........",
+            ".......##"
+        ];
+        for (int row = 0; row < mask.Length; row++)
+        for (int col = 0; col < mask[row].Length; col++)
+        {
+            int index = (y + (row - 4) * 10) * map.Width + x + (col - 4) * 10;
+            if ((map.Walkable[index] == 0) != (mask[row][col] == '#')) return null;
+        }
+        return new Target(new PathCell(x, y), "Босс Crater ?", "boss", "terrain",
+            "Metadata/Monsters/Scavengers/MapScavengerBossWitch");
+    }
+
     public IReadOnlyList<GoalRoute> Update(Poe1Live.Frame frame, bool allExits, bool bosses,
         IReadOnlyList<GoalRule> rules, int budget = 90000, bool arenaHints = false)
     {
@@ -109,7 +139,8 @@ public sealed class Poe1Goals
             foreach (var tile in frame.Tiles) Consider(tile, true);
             if (bosses && arenaHints && !staticTargets.Any(t => t.Kind == "boss"))
             {
-                foreach (var hint in ArenaCandidates(frame.Tiles)
+                if (CraterHint(frame) is { } crater) staticTargets.Add(crater);
+                else foreach (var hint in ArenaCandidates(frame.Tiles)
                     .Where(t => !active.Any(r => r.Tile && r.Matches(t.Path))).Take(3))
                     if (hint.Grid is { } p && Inside(p))
                         staticTargets.Add(new(Cell(p), "Арена ?", "boss", "tile", hint.Path));
@@ -128,7 +159,10 @@ public sealed class Poe1Goals
             }
         }
 
-        var chosen = targets.Concat(staticTargets).OrderBy(t => t.Kind != "custom").ThenBy(t => t.Source == "tile")
+        // A loaded boss (including a corpse) supersedes the terrain prediction.
+        var chosen = targets.Concat(staticTargets.Where(t => t.Source != "terrain" ||
+                !frame.Objects.Any(o => o.Grid != null && o.Path.StartsWith(t.Path, StringComparison.OrdinalIgnoreCase))))
+            .OrderBy(t => t.Kind != "custom").ThenBy(t => t.Source == "tile")
             .ThenBy(t => t.Kind != "boss").ThenBy(t => t.Kind != "exit")
             .Where(t => t.Source != "tile" || t.Kind == "custom" || !targets.Any(o =>
                 o.Source == "object" && o.Kind == t.Kind && Math.Abs(o.Cell.X-t.Cell.X) <= 16 &&

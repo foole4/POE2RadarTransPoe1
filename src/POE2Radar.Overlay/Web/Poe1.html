@@ -160,9 +160,9 @@ header a{color:var(--gold)}header{flex-wrap:wrap}
 <label><input type="checkbox" data-key="exitRoute">Выходы</label>
 <label><input type="checkbox" data-key="allExits">Все выходы вместо ближайшего</label>
 <label><input type="checkbox" data-key="bosses">Боссы</label>
-<label><input type="checkbox" data-key="arenaHints">Искать арену по тайлам</label>
+<label><input type="checkbox" data-key="arenaHints">Искать арену по тайлам и рельефу</label>
 </div>
-<div class="hint">При включённых «Боссах» и отсутствии тайла босса в справочнике радар предложит до трёх маршрутов «Арена ?» по именам файлов. Возможны ложные совпадения.</div>
+<div class="hint">При включённых «Боссах» и отсутствии тайла босса в справочнике радар предложит до трёх маршрутов «Арена ?» по именам файлов. На Crater дополнительно проверяется рисунок препятствий около предполагаемого босса. Возможны ложные совпадения.</div>
 <div class="toolbar modes">
 <button id="dumpMap">Скачать дамп карты</button>
 <button id="dumpBoss">Я у босса · скачать и показать тайлы</button>
@@ -655,7 +655,12 @@ function goals(){
       caption.textContent=path.split('/').pop();caption.title=path;
       row.append(btn,caption);
     }
-    option(goal.path,tile,goal.label+' · '+detail+' · '+(tile?'Тайл':'Объект')+' '+goal.x+' / '+goal.y);
+    if(goal.source==='terrain'){
+      const text=document.createElement('span');
+      text.style.color=routeColor(goal);
+      text.textContent=goal.label+' · '+detail+' · по рельефу '+goal.x+' / '+goal.y;
+      row.append(text);
+    }else option(goal.path,tile,goal.label+' · '+detail+' · '+(tile?'Тайл':'Объект')+' '+goal.x+' / '+goal.y);
     if(goal.nearbyTile)option(goal.nearbyTile,true,'Тайл рядом · проверить');
     if(tile&&goal.points.length){
       const end=goal.points.at(-1),offset=Math.hypot(goal.x-end.x,goal.y-end.y);
@@ -667,7 +672,7 @@ function goals(){
     }
     if(goal.status==='unreachable'){
       const reason=document.createElement('small');
-      reason.textContent=tile?'Нет доступной клетки на сетке.':'Нет пути к клетке объекта или двери.';
+      reason.textContent=goal.source==='terrain'?'Нет пути к предполагаемому месту босса.':tile?'Нет доступной клетки на сетке.':'Нет пути к клетке объекта или двери.';
       row.append(reason);
     }
     $('targets').append(row);
