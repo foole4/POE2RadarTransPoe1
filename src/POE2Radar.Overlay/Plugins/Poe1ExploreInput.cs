@@ -29,18 +29,20 @@ internal sealed class Poe1ExploreInput : IDisposable
     readonly object gate = new();
     readonly System.Threading.Timer watchdog;
     nint game;
-    bool held, previousF9, releasing;
+    bool held, previousF9, releasing, waiting;
+    int retries, lastVisited;
+    long progressAt;
     long heartbeat, movedAt;
     uint zone;
-    XY previous;
+    XY previous, progressOrigin;
     public string Status { get; private set; } = "Ожидание F9";
-    public bool Held { get { lock (gate) return held; } }
+    public bool Held { get { lock (gate) return held || waiting; } }
 
     public Poe1ExploreInput()
     {
         watchdog = new(_ => {
             lock (gate)
-                if (held && (releasing || Interrupt() || GetForegroundWindow()!=game ||
+                if ((held || waiting) && (releasing || Interrupt() || GetForegroundWindow()!=game ||
                     Environment.TickCount64-heartbeat>750))
                     Release("Остановлено");
         }, null, 40,40);
@@ -48,6 +50,7 @@ internal sealed class Poe1ExploreInput : IDisposable
 
     void Release(string reason)
     {
+        waiting=false;
         if (held) held = !Q(true);
         releasing = held;
         Status = held ? "Не удалось отпустить Q" : reason;
@@ -93,31 +96,56 @@ internal sealed class Poe1ExploreInput : IDisposable
         return best;
     }
 
-    public void Tick(nint hwnd,bool active,Poe1Live.Frame? frame,Poe1Live.PanelSnapshot? panels,
+    public void Tick(Poe1Exploration explorer,nint hwnd,bool active,Poe1Live.Frame? frame,Poe1Live.PanelSnapshot? panels,
         Poe1Settings settings,int left,int top,int width,int height)
     {
         lock (gate)
         {
             bool f9 = Down(0x78), start = f9 && !previousF9;
             previousF9 = f9;
-            if (!held && !start) return;
+            if (!held && !waiting && !start) return;
             long now = Environment.TickCount64;
-            if (releasing || held && (start || hwnd!=game || frame?.Generation!=zone) ||
+            if (releasing || (held || waiting) && (start || hwnd!=game || frame?.Generation!=zone) ||
                 !settings.Explore || !settings.ExploreInput || !active || hwnd==0 ||
-                GetForegroundWindow()!=hwnd || Interrupt() || frame == null || frame.Exploration?.Status!="ready" ||
+                GetForegroundWindow()!=hwnd || Interrupt() || frame == null || frame.Exploration is not { } survey ||
                 width<400 || height<300 ||
                 panels?.Nodes.Any(n=>n.Path=="0" && n.Panel!="Skills" && n.IsVisible==true)==true)
             {
                 Release("Остановлено · проверьте маршрут, фокус и окна");
                 return;
             }
+            if (start) retries=0;
+            if ((survey.Status is "joining" or "planning") && (held || waiting))
+            {
+                Release("Ожидание пути");
+                waiting=!held;
+                heartbeat=now;
+                return;
+            }
+            if (survey.Status!="ready") { Release("Обход остановлен"); return; }
             if (!held && Down(0x51)) { Status="Сначала отпустите Q"; return; }
-            if (!held || XY.DistanceSquared(previous,frame.Grid)>2.25f)
+            if (!held || survey.Visited > lastVisited)
+            {
+                if (held && survey.Visited-lastVisited >= 10) retries=0;
+                progressAt=now;
+                lastVisited=survey.Visited;
+                progressOrigin=frame.Grid;
+            }
+            if (!held || XY.DistanceSquared(previous,frame.Grid)>36f)
             {
                 movedAt=now;
                 previous=frame.Grid;
             }
-            if (now-movedAt>2200) { Release("Остановлено · нет движения"); return; }
+            if (held && (now-movedAt>2400 && now-progressAt>2400 || now-progressAt>5500 && XY.DistanceSquared(progressOrigin,frame.Grid)<144))
+            {
+                Release("Застревание · новый обход");
+                if (held || ++retries>2) { Status="Не удалось выйти · тест остановлен"; return; }
+                explorer.Recover();
+                waiting=true;
+                heartbeat=now;
+                return;
+            }
+            if (now-progressAt>5500) { progressAt=now; progressOrigin=frame.Grid; }
             if (Aim(frame,settings.LookAhead) is not { } aim)
             {
                 Release("Остановлено · нет прямого подхода");
@@ -137,6 +165,7 @@ internal sealed class Poe1ExploreInput : IDisposable
             }
             game=hwnd;
             zone=frame.Generation;
+            waiting=false;
             held=true;
             heartbeat=now;
             Status="Q зажата · F9 / Esc — стоп";

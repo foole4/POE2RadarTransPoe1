@@ -65,6 +65,19 @@ public sealed partial class Poe1Exploration : IDisposable
             return added;
         }
 
+        public bool Reveals(int cell)
+        {
+            int x = cell%W, y = cell/W;
+            for (int row = Math.Max(0,y-radius); row <= Math.Min(H-1,y+radius); row++)
+            {
+                int span = spans[row-y+radius];
+                int right = row*W+Math.Min(W-1,x+span);
+                for (int i = row*W+Math.Max(0,x-span); i <= right; i++)
+                    if (Reachable[i] && !Seen[i]) return true;
+            }
+            return false;
+        }
+
         public bool Clear(int a, int b)
         {
             int x = a%W, y = a/W, dx = b%W-x, dy = b/W-y;
@@ -106,7 +119,7 @@ public sealed partial class Poe1Exploration : IDisposable
 
         // Compare new area per travel cost at reachable viewpoints, including
         // viewpoints already visited by the edge of an earlier circle.
-        public List<int> Plan(int start, BitArray covered, int remaining, int clearance, bool resume, CancellationToken token)
+        public List<int> Plan(int start, BitArray covered, int remaining, int clearance, bool resume, int avoid, CancellationToken token)
         {
             var walls = clearance > 0 ? new Poe1Clearance(map) : null;
             var weights = Poe1Clearance.Weights(clearance);
@@ -122,7 +135,7 @@ public sealed partial class Poe1Exploration : IDisposable
             var fifo = new Queue<(int Cell,float Distance)>();
             void Push(int cell, byte back, float cost)
             {
-                if (walls != null) queue.Enqueue((cell,back),cost);
+                if (walls != null || avoid >= 0) queue.Enqueue((cell,back),cost);
                 else
                 {
                     direction[cell] = back;
@@ -133,7 +146,7 @@ public sealed partial class Poe1Exploration : IDisposable
             bool Pop(out int cell,out float cost)
             {
                 cost = 0;
-                if (walls == null)
+                if (walls == null && avoid < 0)
                 {
                     bool found = fifo.TryDequeue(out var next);
                     (cell,cost) = next;
@@ -200,6 +213,11 @@ public sealed partial class Poe1Exploration : IDisposable
                         if ((uint)(x+dx) >= W || (uint)(y+dy) >= H || direction[v] != 0 || !Reachable[v]) continue;
                         if (k >= 4 && (!Reachable[u+dx] || !Reachable[u+dy*W])) continue;
                         float step = (k < 4 ? 1f : 1.41421356f)*(walls?.Cost(v,weights) ?? 1f);
+                        if (avoid >= 0 && pass == 1)
+                        {
+                            int ax = v%W-avoid%W, ay = v/W-avoid/W;
+                            if (ax*ax+ay*ay <= 36) step += 30;
+                        }
                         Push(v,(byte)((k^1)+1),cost+step);
                     }
                 }
@@ -240,6 +258,18 @@ public sealed partial class Poe1Exploration : IDisposable
     List<int>? walk;
     Poe1Goals.Connector? connector;
     bool finished;
+    int blocked = -1, joinIndex = -1;
+
+    public void Recover()
+    {
+        if (walk == null || terrain == null || last < 0 || rendered.Length < 2) return;
+        var next = rendered[1];
+        int w = terrain.Width;
+        int dx = next.X-last%w, dy = next.Y-last/w;
+        double scale = Math.Min(1,8/Math.Max(1,Math.Sqrt(dx*dx+dy*dy)));
+        Stop();
+        blocked = last+(int)Math.Round(dx*scale)+w*(int)Math.Round(dy*scale);
+    }
     int renderedCell = -1;
     PathCell[] rendered = [];
 
@@ -252,6 +282,7 @@ public sealed partial class Poe1Exploration : IDisposable
         walk = null;
         connector = null;
         finished = false;
+        blocked = joinIndex = -1;
         renderedCell = -1;
         rendered = [];
         cursor = 0;
@@ -340,34 +371,44 @@ public sealed partial class Poe1Exploration : IDisposable
         if (walk is { } route)
         {
             if (cell == renderedCell) return State("ready",rendered);
-            int best = -1, distance = int.MaxValue;
-            for (int i = cursor; i < Math.Min(route.Count,cursor+40); i++)
+            // Drop viewpoints whose entire useful footprint was already seen,
+            // including coverage gained while walking off the planned line.
+            while (cursor < route.Count && !current.Reveals(route[cursor])) cursor++;
+            if (cursor >= route.Count)
+            {
+                finished = true;
+                return State("finished");
+            }
+            int tolerance = Math.Clamp(range/3,5,20);
+            int look = Math.Clamp(range,25,60);
+            int best = -1;
+            for (int i = cursor; i < Math.Min(route.Count,cursor+look); i++)
             {
                 int dx = route[i]%w-x, dy = route[i]/w-y;
                 int d = dx*dx+dy*dy;
-                if (d >= distance || d > 36 || !current.Clear(cell,route[i])) continue;
+                if (d > look*look || !current.Clear(cell,route[i])) continue;
                 best = i;
-                distance = d;
-                if (d == 0) break;
+                // Advance past bends already within reach, retaining the
+                // unvisited tail when only the edge of the circle touched it.
+                if (d > tolerance*tolerance && current.Reveals(route[i])) break;
             }
-            // The itinerary stays fixed. Only the short approach to the current
-            // waypoint changes when the player leaves the route.
             var points = new List<PathCell> { new(x,y) };
             if (best >= 0)
             {
                 connector = null;
                 cursor = best;
-                if (cursor == route.Count-1 && distance == 0)
-                {
-                    finished = true;
-                    return State("finished");
-                }
-                if (distance != 0) points.Add(new(route[cursor]%w,route[cursor]/w));
+                if (route[cursor] != cell) points.Add(new(route[cursor]%w,route[cursor]/w));
             }
             else
             {
-                int anchor = route[cursor];
-                connector ??= new Poe1Goals.Connector(map,new(anchor%w,anchor/w),clearance);
+                // The next useful viewpoint may be behind a wall. Keep its
+                // approach field until line of sight returns.
+                if (connector == null || joinIndex != cursor)
+                {
+                    joinIndex = cursor;
+                    int anchor = route[cursor];
+                    connector = new Poe1Goals.Connector(map,new(anchor%w,anchor/w),clearance);
+                }
                 string state = connector.Trace(new(x,y),out var bridge);
                 if (state != "ready") return State(state == "planning" ? "joining" : "offGrid");
                 points.AddRange(bridge.Skip(1));
@@ -384,11 +425,12 @@ public sealed partial class Poe1Exploration : IDisposable
         }
         if (planning == null)
         {
+            int avoid = blocked;
             Stop();
             var token = (cancel = new()).Token;
             var coverage = new BitArray(current.Seen);
-            bool resume = resumed || history.Count > 1;
-            planning = Task.Run(() => current.Plan(cell,coverage,remaining,clearance,resume,token),token);
+            bool resume = avoid < 0 && (resumed || history.Count > 1);
+            planning = Task.Run(() => current.Plan(cell,coverage,remaining,clearance,resume,avoid,token),token);
         }
         return State("planning");
     }

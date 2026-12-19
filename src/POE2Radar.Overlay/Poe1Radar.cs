@@ -152,7 +152,7 @@ internal static class Poe1Radar
                     plugins.UpdatePanels(live,now,frame?.Generation,tracked,window.Width,window.Height,settings.Panels);
                     site.Panels = plugins.Panels;
                     plugins.Update(live, now, frame?.Generation, tracked && frame != null, window.Width, window.Height, settings.Plugins, window.OriginX, window.OriginY);
-                    movement.Tick(hwnd,tracked && Environment.TickCount64-now < 500,
+                    movement.Tick(explorer,hwnd,tracked && Environment.TickCount64-now < 500,
                         frame,plugins.Panels,settings,window.OriginX,window.OriginY,window.Width,window.Height);
                     site.MoveStatus = movement.Status;
                     input.Tick(hwnd,tracked && !toggle.Open && !movement.Held,frame?.Generation,Environment.TickCount64,
@@ -314,11 +314,10 @@ internal static class Poe1Radar
                     }
                 }
             }
-            void DrawRoute(POE2Radar.Core.Pathfinding.PathCell[] points, Color4 color, string label, bool arrows = false)
+            void DrawRoute(POE2Radar.Core.Pathfinding.PathCell[] points, Color4 color, string label)
             {
                 if (points.Length == 0) return;
                 var previousPoint = center;
-                float arrowOffset = 24;
                 rt.PushAxisAlignedClip(bounds, AntialiasMode.Aliased);
                 try
                 {
@@ -329,23 +328,6 @@ internal static class Poe1Radar
                         rt.DrawLine(previousPoint, pixel, brush, 5f);
                         brush.Color = color;
                         rt.DrawLine(previousPoint, pixel, brush, 2.5f);
-                        if (arrows)
-                        {
-                            float distance = XY.Distance(previousPoint,pixel);
-                            if (distance > 0)
-                            {
-                                var forward = (pixel-previousPoint)/distance;
-                                var side = new XY(-forward.Y,forward.X)*4;
-                                while (arrowOffset < distance)
-                                {
-                                    var tip = previousPoint + forward*arrowOffset;
-                                    rt.DrawLine(tip-forward*7+side,tip,brush,2f);
-                                    rt.DrawLine(tip-forward*7-side,tip,brush,2f);
-                                    arrowOffset += 100;
-                                }
-                                arrowOffset -= distance;
-                            }
-                        }
                         previousPoint = pixel;
                     }
                     brush.Color = color;
@@ -374,7 +356,7 @@ internal static class Poe1Radar
                     }
                     finally { rt.PopAxisAlignedClip(); }
                 }
-                DrawRoute(survey.Points,Gold,$"Обход {survey.Goal}%",true);
+                DrawRoute(survey.Points,Gold,$"Обход {survey.Goal}%");
             }
             foreach (var goal in f.Routes)
             {

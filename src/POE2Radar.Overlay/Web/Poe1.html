@@ -953,21 +953,6 @@ function paint(){
     ctx.lineJoin='round';ctx.lineCap='round';
     ctx.lineWidth=5;ctx.strokeStyle='#100e0acc';ctx.stroke();
     ctx.lineWidth=2.5;ctx.strokeStyle=routeColor(route);ctx.stroke();
-    if(route.source==='survey'){
-      let prev=project(frame.x,frame.y),skip=24;
-      for(const p of route.points.slice(1)){
-        const next=project(p.x+.5,p.y+.5),dx=next[0]-prev[0],dy=next[1]-prev[1],len=Math.hypot(dx,dy);
-        while(skip<len){
-          const px=prev[0]+dx*skip/len,py=prev[1]+dy*skip/len;
-          if(px>=0&&py>=0&&px<w&&py<h){
-            ctx.save();ctx.translate(px,py);ctx.rotate(Math.atan2(dy,dx));ctx.beginPath();
-            ctx.moveTo(-5,-4);ctx.lineTo(2,0);ctx.lineTo(-5,4);ctx.stroke();ctx.restore();
-          }
-          skip+=100;
-        }
-        skip-=len;prev=next;
-      }
-    }
     const end=route.points.at(-1);
     const [px,py]=project(end.x+.5,end.y+.5);
     ctx.beginPath();ctx.arc(px,py,10,0,Math.PI*2);ctx.stroke();
