@@ -75,7 +75,7 @@ internal static class Poe1Radar
                 catch (Exception e) { Report(e.Message); }
             }
             using var window = OverlayWindow.Create();
-            var plugins = new Poe1Plugins();
+            using var plugins = new Poe1Plugins();
             var input = new Poe1LabelInput();
             using var panel = new Panel(window, args.Contains("--top-down"), plugins);
             using var stop = new CancellationTokenSource();
@@ -84,6 +84,10 @@ internal static class Poe1Radar
             try
             {
                 long nextReport = 0;
+                long sampleWindow = Stopwatch.GetTimestamp();
+                int sampleCount = 0;
+                double sampleSum = 0, sampleMax = 0;
+                string sampleInfo = "", lastInput = "";
                 string lastGoals = "";
                 bool visible = false;
                 var router = new POE2Radar.Core.Pathfinding.Poe1ExitRouter();
@@ -99,9 +103,29 @@ internal static class Poe1Radar
                     bool active = hwnd != 0 && hwnd == GetForegroundWindow();
                     if (toggle.Update(active, Down(9), Down(0x77), Down(0x12) || Down(0x11) || Down(0x10)))
                         nextFrame = 0;
-                    if (now < nextFrame && visible == active) { Thread.Sleep(10); continue; }
-                    nextFrame = now + (active ? 55 : 400);
+                    if (now < nextFrame && visible == active) { Thread.Sleep(2); continue; }
+                    nextFrame = now + (active ? (site.Settings.Plugins.ExileApi ? 16 : 55) : 400);
+                    var sampleStart = Stopwatch.GetTimestamp();
                     var frame = live.Sample(now);
+                    if (active)
+                    {
+                        double elapsed = Stopwatch.GetElapsedTime(sampleStart).TotalMilliseconds;
+                        sampleCount++;
+                        sampleSum += elapsed;
+                        sampleMax = Math.Max(sampleMax,elapsed);
+                        double span = Stopwatch.GetElapsedTime(sampleWindow).TotalSeconds;
+                        if (span >= 1)
+                        {
+                            sampleInfo = $" · радар {sampleCount/span:F0} Гц · Sample среднее {sampleSum/sampleCount:F2} мс, макс. {sampleMax:F2} мс";
+                            sampleWindow = Stopwatch.GetTimestamp();
+                            sampleSum = sampleMax = sampleCount = 0;
+                        }
+                    }
+                    else
+                    {
+                        sampleWindow = Stopwatch.GetTimestamp();
+                        sampleSum = sampleMax = sampleCount = 0;
+                    }
                     var settings = site.Settings;
                     if (frame != null)
                         frame = frame with
@@ -114,8 +138,13 @@ internal static class Poe1Radar
                     bool tracked = active && window.TrackGameWindow(hwnd);
                     plugins.Update(live, now, frame?.Generation, tracked && frame != null, window.Width, window.Height, settings.Plugins);
                     input.Tick(hwnd,tracked && !toggle.Open,frame?.Generation,Environment.TickCount64,
-                        window.OriginX,window.OriginY,window.Width,window.Height,plugins.Labels,settings.Plugins);
-                    site.Publish(frame, live.Status, toggle.Open, plugins.Status +
+                        window.OriginX,window.OriginY,window.Width,window.Height,plugins.Labels,settings.Plugins,plugins.FrameStart,plugins.Hover,live);
+                    if (settings.Plugins.Hotkeys && lastInput != input.Status)
+                    {
+                        lastInput = input.Status;
+                        log.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {lastInput} · {plugins.Status}{sampleInfo}");
+                    }
+                    site.Publish(frame, live.Status, toggle.Open, plugins.Status + sampleInfo +
                         (settings.Plugins.Hotkeys ? " · " + input.Status : ""), plugins.Labels);
                     if (!tracked)
                     {
@@ -133,7 +162,7 @@ internal static class Poe1Radar
                             $"located={frame.Objects.Count(o => o.Grid != null)} gridVector=+0x{frame.GridOffset:X} " +
                             $"terrain={frame.Map?.Width ?? 0}x{frame.Map?.Height ?? 0} {live.Diagnostics} " +
                             $"route={frame.Route?.Status ?? "off"} exits={frame.Route?.Exits ?? 0} length={frame.Route?.Distance:F1} " +
-                            $"items={frame.Objects.Count(o=>o.Item!=null)} bases={frame.Objects.Count(o=>o.Item?.BaseName!=null)} icons={frame.Objects.Count(o=>o.Item?.Icon!=null)} labels={plugins.Status} hp={frame.Objects.Count(o=>o.Hp!=null)} rarity={frame.Objects.Count(o=>o.Rarity!=null)} dead={frame.Objects.Count(o=>o.Hp==0)} tiles={frame.TileStatus} goals={frame.Routes.Count} ready={frame.Routes.Count(r => r.Points.Length > 0)}");
+                            $"items={frame.Objects.Count(o=>o.Item!=null)} bases={frame.Objects.Count(o=>o.Item?.BaseName!=null)} icons={frame.Objects.Count(o=>o.Item?.Icon!=null)} labels={plugins.Status}{sampleInfo} hp={frame.Objects.Count(o=>o.Hp!=null)} rarity={frame.Objects.Count(o=>o.Rarity!=null)} dead={frame.Objects.Count(o=>o.Hp==0)} tiles={frame.TileStatus} goals={frame.Routes.Count} ready={frame.Routes.Count(r => r.Points.Length > 0)}");
                         if (frame == null)
                         {
                             lastGoals = "";

@@ -11,6 +11,20 @@ public sealed partial class Poe1Live
         public string? Text { get; init; }
         public string Source { get; init; } = "UI";
     }
+    public long LabelState => Ptr(Ptr(Ptr(moduleBase + Slot) + Current));
+
+    public bool IsLabelOwner(long address, string path) =>
+        entityPaths.TryGetValue((nint)address,out var known) && known == path;
+
+    // Recheck the live game rather than trusting an external frame for input.
+    public bool IsCurrentHover(ScreenLabel label)
+    {
+        var state = (nint)LabelState;
+        return state != 0 && zone.Area != 0 && Ptr(state + Area) == zone.Area &&
+            Ptr(state + 0x840) == label.Element && IsLabelOwner(label.Entity,label.Path) &&
+            Metadata((nint)label.Entity) == label.Path;
+    }
+
     public string LabelStatus { get; private set; } = "Ожидание";
     long nextLabels;
     // Candidate PoE1 layouts. Accept a list only after matching a label node

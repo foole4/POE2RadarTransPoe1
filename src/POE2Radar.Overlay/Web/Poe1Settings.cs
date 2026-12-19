@@ -7,9 +7,11 @@ public sealed record Poe1PluginOptions
 {
     public bool TestFrame { get; init; }
     public bool Hotkeys { get; init; }
+    public bool ExileApi { get; init; }
+    public int LootIntervalMs { get; init; } = 100;
     public Poe1Style Signs { get; init; } = new("#50E6C0",2,false);
     public Poe1Style Loot { get; init; } = new("#FFBF4C",2,false);
-    public bool Valid() => Poe1Settings.StyleValid(Signs,6) && Poe1Settings.StyleValid(Loot,6);
+    public bool Valid() => LootIntervalMs is >= 50 and <= 500 && Poe1Settings.StyleValid(Signs,6) && Poe1Settings.StyleValid(Loot,6);
 }
 
 public sealed record Poe1Settings

@@ -22,9 +22,16 @@ input[type=search]{font:inherit;border-radius:5px;border:1px solid #604f3a;paddi
 <p>Рамки видны в активном окне игры, даже когда карта и мини-оверлей скрыты. Включите игровые подписи и вернитесь в игру.</p>
 <main id="cards"></main>
 <section><h2>Проверка и управление</h2>
+<p><label><input id="exileApi" type="checkbox" disabled> Получать рамки из ExileApi</label></p>
+<p>В DevTree включите Live labels to PoE1 Radar. Окно плагина можно закрыть клавишей NumPad 9.
+Внизу страницы показаны частота публикации, время сбора подписей в ExileApi и возраст кадра в момент получения радаром.</p>
 <p><label><input id="testFrame" type="checkbox" disabled> Контрольная рамка TEST вверху игрового окна</label></p>
 <p>Рамка TEST проверяет только отрисовку. Сначала убедитесь, что цветные рамки совпадают с реальными подписями.</p>
 <label><input id="hotkeys" type="checkbox" disabled> Разрешить клики по видимым рамкам</label>
+<p><label>Минимальный интервал F6 <input type="range" id="lootDelay" min="50" max="500" step="10" disabled>
+<output id="delayValue"></output></label></p>
+<p>В режиме ExileApi каждый клик ждёт подтверждения наведения. Не двигайте мышь во время серии.
+Счётчик показывает отправленные клики. Поднятие предмета зависит также от расстояния и отклика игры.</p>
 <p>F6 — по одному клику на каждую видимую подпись лута. F7 — один клик по ближайшей к курсору подписи объекта. Повторное нажатие или Esc останавливает очередь. Работает при закрытой карте и включённых рамках соответствующей группы. Закройте меню и инвентарь перед нажатием.</p></section>
 <section><h2>Предметы на земле и Waypoint</h2>
 <p>Объекты зоны видны здесь независимо от рамок. X и Y указаны в клетках карты. Справочное имя относится к типу предмета, точное имя редкого предмета зависит от его свойств.</p>
@@ -93,7 +100,11 @@ async function poll(){
     const data=await response.json();
     if(!options){
       options=data.plugins;card('signs','Переходы, NPC и прочее','The Mud Flats');card('loot','Лут','Chain Belt');
-      for(const key of ['testFrame','hotkeys']){
+      const delay=$('lootDelay');
+      delay.value=options.lootIntervalMs;delay.disabled=false;
+      $('delayValue').textContent=delay.value+' мс';
+      delay.oninput=()=>{options.lootIntervalMs=Number(delay.value);$('delayValue').textContent=delay.value+' мс';save()};
+      for(const key of ['testFrame','hotkeys','exileApi']){
         $(key).checked=options[key];$(key).disabled=false;
         $(key).onchange=()=>{options[key]=$(key).checked;save()};
       }
