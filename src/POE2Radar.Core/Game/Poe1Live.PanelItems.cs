@@ -4,7 +4,7 @@ public sealed partial class Poe1Live
 {
     public sealed record PanelGem(int Socket, string Name, string Path, int? Level, uint? Experience);
     public sealed record PanelItem(string Name, string Path, string? Icon, int? Stack, PanelGem? Gem,
-        PanelGem[] Gems, string Source, int? Quality=null, string? Instance=null);
+        PanelGem[] Gems, string Source, int? Quality=null, ItemProperties? Properties=null);
     public sealed record PlayerEffect(string Name, int? Charges, float? Seconds);
     public sealed record PlayerSkill(int Id, string? Name, int? Uses);
 
@@ -80,9 +80,10 @@ public sealed partial class Poe1Live
             }
             var standalone=ReadPanelGem(item,path,-1);
             string name=standalone?.Name ?? ItemName(item,path);
+            var properties=ReadProperties(item,path);
             if (Ptr(node+offset)!=item || Metadata(item)!=path) return null;
             return new(name,path,icon,quantity is >0 and <=1000000 ? quantity : null,
-                standalone,gems.ToArray(),$"+0x{offset:X}",quality,$"0x{item:X}");
+                standalone,gems.ToArray(),$"+0x{offset:X}",quality,properties);
         }
         return null;
     }

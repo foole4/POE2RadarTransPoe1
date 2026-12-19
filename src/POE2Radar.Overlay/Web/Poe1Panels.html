@@ -16,10 +16,17 @@ input[type=number]{width:85px}#styles,.grid{display:grid;gap:10px;grid-template-
 #chips{margin:14px 0}#chips button{font-size:13px}summary{cursor:pointer}#status{color:#efd7ad}
 @media(max-width:650px){body{padding:10px}section{padding:10px}h1{font-size:25px}}
 .cell{background:#19352f;border-color:#438c7d}.cell:hover,.cell:focus-visible{outline:2px solid #ffcf85;background:#53402c}
-#tip,dialog{background:#171614;color:#eee0cf;border:1px solid #ae8752;box-shadow:0 8px 35px #000b;border-radius:9px;padding:15px;max-height:90vh;width:min(470px,95vw);overflow:auto}
-#tip{position:fixed;pointer-events:none;z-index:10;font-size:14px}dialog::backdrop{background:#0009}
-.info{overflow-wrap:anywhere}.info strong{display:block;font-size:17px}.info code,.info strong:not(:first-child){margin-top:8px}
-.note{white-space:pre-wrap}textarea{display:block;width:100%;margin:12px 0;background:#100f0e;color:inherit}
+#tip,dialog{background:#070707;color:#c9c3b7;box-shadow:0 8px 35px #000b;padding:0;border:0;border-radius:0;max-height:90vh;width:min(430px,95vw);overflow:auto}
+#tip{position:fixed;pointer-events:none;z-index:10;font-size:15px}dialog::backdrop{background:#000a}
+#card{width:min(500px,95vw)}#card footer{padding:12px}#card button{display:block;margin:10px auto 0}
+.Unique{--ink:#ef924c}.Magic{--ink:#9292ff}.Rare{--ink:#ffff77}.Normal{--ink:#ddd}.Gem{--ink:#36d9b6}.Currency,.Unknown{--ink:#ccba91}
+.info{text-align:center;overflow-wrap:anywhere;border:1px solid var(--ink);padding:3px;background:linear-gradient(120deg,#161411,#070707 50%)}
+.nameplate{position:relative;padding:9px 28px;color:var(--ink);font:21px/1.25 Georgia,serif;background:linear-gradient(90deg,#0009,transparent,#0009),color-mix(in srgb,var(--ink) 22%,#100e0c);border-block:1px solid var(--ink);text-shadow:0 2px 2px black}
+.nameplate:before,.nameplate:after{content:"◈";position:absolute;top:50%;transform:translateY(-50%);font-size:24px}.nameplate:before{left:5px}.nameplate:after{right:5px}
+.info img{display:block;width:96px;height:96px;object-fit:contain;margin:8px auto 0}
+.band{padding:7px 12px}.band+.band:before{content:"";display:block;height:1px;background:linear-gradient(90deg,transparent,var(--ink),transparent);margin:-7px auto 7px;width:75%}
+.affix{color:#9898ff}.gems{color:#53ccb2}.origin{color:#b3aa9c;font-size:12px}.unidentified{color:#f66}
+.cell{border-color:var(--ink);background:#191819;color:var(--ink)}
 </style>
 <header><nav><a href="/">← Радар</a><a href="/plugins">Плагины</a></nav><span id="save" role="status">Подключение…</span></header>
 <h1>Интерфейс и предметы</h1>
@@ -45,16 +52,10 @@ input[type=number]{width:85px}#styles,.grid{display:grid;gap:10px;grid-template-
 <div id="filters" class="row" style="margin:16px 0"><select id="panel"><option value="">Все окна</option></select>
 <select id="visibility"><option value="">Любая видимость</option><option value="true">IsVisible True</option><option value="false">IsVisible False</option><option value="?">Неизвестно</option></select>
 <input type="search" placeholder="Имя, гем, путь, Metadata…" id="search"></div>
-<details><summary>Свойства предметов · импорт DevTree</summary>
-<p>Необязательно. Используйте глубокий дамп той же игровой сессии без Hide Addresses. Сопоставление по адресу и пути не гарантирует совпадения после замены предмета. Файл читается только в браузере. Свойства из дампа могут устареть. Обновите дамп после изменения предметов.</p>
-<label><input type="checkbox" id="autoDeep"> Автоматически загружать свежий poe1-exileapi-deep из «Загрузок»</label>
-<p>Проверяются пять последних файлов до 32 МиБ. Совпадение проверяется по адресу персонажа, адресу предмета и Metadata.</p>
-<button id="forget">Сбросить и отключить</button> <input type="file" accept=".json" id="deep" disabled><small id="import"></small></details>
-<small>Наведите курсор для просмотра. Нажмите для подробностей и добавления текста из игры.</small>
-<div id="tip" hidden></div><dialog id="card"><button style="float:right" onclick="this.closest('dialog').close()">Закрыть</button><div id="full"></div>
-<p>Скопируйте описание в игре через Ctrl+C над предметом. Вставьте его сюда для текущего снимка. Чтобы снимок сохранился при возврате в игру, заранее нажмите «Пауза просмотра».</p>
-<textarea id="copy" rows="6" maxlength="16000" placeholder="Название, свойства, модификаторы…"></textarea>
-<button id="attach">Сохранить в карточке</button></dialog>
+<label><input type="checkbox" id="pictures" checked> Иконки PoEDB при наведении</label>
+<small>Браузер запрашивает картинку по пути Art/2DItems. Для полностью автономной работы отключите иконки. Нажмите на предмет, чтобы открыть карточку целиком.</small>
+<div id="tip" hidden></div><dialog id="card"><div id="full"></div>
+<footer><code id="meta"></code><code id="art"></code><button onclick="this.closest('dialog').close()">Закрыть</button></footer></dialog>
 <div id="layouts"></div><p id="summary"></p><div id="content"></div><div class="row" id="pager"><button id="prev">←</button><span id="page"></span><button id="next">→</button></div>
 </section>
 <script>
@@ -74,7 +75,7 @@ function save(){
 }
 function init(data){
  options=data;
- $('autoDeep').checked=data.autoDeep;$('atlasNodes').checked=data.atlasNodes;
+ $('atlasNodes').checked=data.atlasNodes;
  $('atlasNodes').onchange=()=>{options.atlasNodes=$('atlasNodes').checked;save()};
  $('save').textContent='Подключено';
  for(const p of panels){
@@ -114,87 +115,65 @@ function effectCards(){
  if(!grid.childElementCount)grid.append(el('p','Нет подтверждённых записей. Пустой список не доказывает отсутствие эффектов.'));
  $('content').replaceChildren(grid)
 }
-let details={},notes=new Map();
-const keyOf=n=>JSON.stringify([n.item.instance,n.item.path]);
 const coord=n=>n.column==null?'': ' · X '+n.column+' Y '+n.row+' · '+n.columns+'×'+n.rows;
+function toneFor(it){
+ return it.properties?.rarity||(it.gem?'Gem':it.path.startsWith('Metadata/Items/Currency/')?'Currency':'Unknown')
+}
+function artwork(it){
+ const key=it.icon?.replace(/\.(?:dds|webp|png)$/i,'');
+ if(!key||!/^Art\/2DItems\/(?:[\w '-]+\/)*[\w '-]+$/.test(key)||!$('pictures').checked)return null;
+ const img=el('img');img.alt='';img.referrerPolicy='no-referrer';
+ img.onerror=()=>img.remove();
+ img.src='https://cdn.poedb.tw/image/'+key.split('/').map(encodeURIComponent).join('/')+'.webp';
+ return img
+}
+function affixText(mod){
+ const [a,b]=mod.values||[];
+ const id=mod.id.replace(/\d+$/,'');
+ const stats={Strength:'силе',Dexterity:'ловкости',Intelligence:'интеллекту',IncreasedLife:'максимуму здоровья',IncreasedMana:'максимуму маны',HybridDexInt:'ловкости и интеллекту',HybridStrInt:'силе и интеллекту',HybridStrDex:'силе и ловкости'};
+ if(a!=null&&Object.hasOwn(stats,id))return (a>=0?'+':'')+a+' к '+stats[id];
+ const element={Fire:'огнём',Cold:'холодом',Lightning:'молнией',Physical:'физического',Chaos:'хаосом'};
+ const match=/^Added(Fire|Cold|Lightning|Physical|Chaos)Damage$/.exec(id);
+ if(match&&a!=null&&b!=null)return 'Добавляет '+a+'–'+b+' '+(match[1]==='Physical'?'физического урона':'урона '+element[match[1]])+' к атакам';
+ return mod.id.replace(/([a-z])([A-Z])/g,'$1 $2')+(mod.values?.length?' · '+mod.values.join(' / '):'')
+}
 function describe(n){
- const it=n.item,path=it.path.split('/'),info=el('div',null,'info');
- info.append(el('strong',it.name),el('small',n.panel+(n.slot?' · '+n.slot:'')+coord(n)),
-  el('div',path.slice(2,-1).join(' / ')||path.at(-1)));
- if(it.stack!=null)info.append(el('div','Количество · '+it.stack));
- if(it.quality!=null)info.append(el('div','Качество? +'+it.quality+'%'));
- for(const g of [it.gem,...it.gems].filter(Boolean))
-  info.append(el('div',(g.socket>=0?'#'+g.socket+' '+g.name+' · ':'')+'ур. '+(g.level??'?')+' · опыт '+(g.experience??'—'),'yes'));
- const d=details[it.instance],note=notes.get(keyOf(n));
- if(d?.path===it.path){
-  info.append(el('strong','Снимок DevTree'));
-  for(const part of [d.mods,d.basis,d.stack,d.quality,d.weapon,d.sockets]){
-   const line=Object.entries(part||{}).filter(([k,v])=>k!=='address'&&v!=null&&v!==false&&v!=='').map(([k,v])=>k+' '+v).join(' · ');
-   if(line)info.append(el('div',line))
+ const it=n.item,p=it.properties,path=it.path.split('/'),info=el('div',null,'info '+toneFor(it));
+ const head=el('div',null,'nameplate');
+ if(p?.title&&p.title!==it.name)head.append(el('div',p.title));
+ head.append(el('div',it.name));info.append(head);
+ const image=artwork(it);if(image)info.append(image);
+ function block(lines,style=''){
+  const group=el('div',null,'band '+style);
+  for(const line of lines.filter(Boolean))group.append(el('div',line));
+  if(group.childElementCount)info.append(group)
+ }
+ block([path.slice(2,-1).join(' / '),p?.rarity,
+  it.stack!=null?'Количество · '+it.stack:'',
+  it.quality!=null?'Качество · +'+it.quality+'%':'']);
+ const w=p?.weapon;
+ if(w)block(['Базовый физический урон · '+w.min+'–'+w.max,'Шанс критического удара · '+(w.critical/100).toFixed(2)+'%','Атак в секунду · '+(1000/w.attackMs).toFixed(2)]);
+ block([p?.level?'Уровень предмета · '+p.level:'',p?.required?'Требуется уровень '+p.required:'']);
+ if(p?.identified===false)block(['Не опознано'],'unidentified');
+ else if(p?.affixes?.length){
+  const groups=new Map();
+  for(const mod of p.affixes){
+   if(!groups.has(mod.vector))groups.set(mod.vector,[]);
+   groups.get(mod.vector).push(affixText(mod))
   }
-  for(const [group,mods] of Object.entries(d.groups||{})){
-   if(!mods?.length)continue;
-   info.append(el('small',group));
-   for(const m of mods){
-    const f=m?.fields;if(!f)continue;
-    info.append(el('div',f.Translation||[f.RawName||f.Name||f.DisplayName,...[f.Value1,f.Value2,f.Value3,f.Value4].filter(v=>v!=null)].join(' '),'yes'))
-   }
-  }
- }else if(!note)info.append(el('small','Модификаторы не прочитаны. Нажмите, чтобы добавить текст предмета.'));
- if(note)info.append(el('strong','Текст из игры · вручную'),el('div',note,'note'));
- info.append(el('code',it.path));if(it.icon)info.append(el('code',it.icon));
+  for(const lines of groups.values())block(lines,'affix')
+ }
+ block([it.gem,...it.gems].filter(Boolean).map(g=>(g.socket>=0?'Гнездо '+g.socket+' · '+g.name+' · ':'')+'ур. '+(g.level??'?')+' · опыт '+(g.experience??'—')),'gems');
+ block([p?.status,n.panel+(n.slot?' · '+n.slot:'')+coord(n)],'origin');
  return info
 }
-let imported=null,autoAt=0;
-function useDump(data){
- if(!snap?.playerRef||snap.playerRef!==data.player)throw Error('Дамп другого персонажа или сеанса');
- imported=data;details=data.details;reportDump();render()
-}
-function reportDump(){
- if(!imported){$('import').textContent='';return}
- const count=snap.nodes.filter(n=>n.item&&details[n.item.instance]?.path===n.item.path).length;
- $('import').textContent='Снимок '+new Date(imported.started).toLocaleString()+' · совпало предметов '+count+(imported.truncated?' · выгрузка ограничена':'')
-}
-function forgetDump(){
- imported=null;details={};reportDump();render()
-}
-$('autoDeep').onchange=()=>{
- options.autoDeep=$('autoDeep').checked;autoAt=0;save();
- if(!options.autoDeep)forgetDump()
-};
-$('forget').onclick=()=>{$('autoDeep').checked=false;$('autoDeep').onchange()};
-async function autoLoad(){
- if(!options?.autoDeep||!snap?.playerRef||Date.now()<autoAt||$('card').open)return;
- autoAt=Date.now()+4500;
- const rev=imported?.revision||'';
- try{
-  const r=await fetch('/api/panels/deep?revision='+encodeURIComponent(rev),{cache:'no-store',headers:{'X-Poe1-Panel':'1'}});
-  if(!r.ok)throw Error('Автоимпорт недоступен');
-  const result=await r.json();
-  if(!options.autoDeep||result.unchanged||$('card').open)return;
-  if(result.status){if(!imported)$('import').textContent=result.status;return}
-  useDump(result)
- }catch(err){$('import').textContent=err.message}
-}
-$('deep').onchange=async e=>{
- const file=e.target.files[0];if(!file||!snap)return;
- try{
-  const data=JSON.parse(await file.text());
-  if(data.schema!=='poe1-deep/1'||!data.panels?.details)throw Error('Нужен JSON Save deep dump');
-  if(data.panels.hidden)throw Error('При Hide Addresses сопоставление недоступно');
-  useDump(data.panels)
- }catch(err){$('import').textContent=err.message}
- e.target.value=''
-};
 function showTabs(all,p,q,v){
  const container=$('layouts');
  for(const name of ['Stash','Guild Stash','Purchase']){
   if(p&&p!==name)continue;
   const nodes=all.filter(n=>n.panel===name);
-  const catalog=(name==='Stash'?imported?.tabs:name==='Guild Stash'?imported?.guildTabs:null)||[];
-  const entries=catalog.filter(t=>t&&!t.IsHidden&&t.Name?.trim()).sort((a,b)=>a.VisibleIndex-b.VisibleIndex);
   const pages=nodes.filter(n=>n.kind==='page').sort((a,b)=>a.path.localeCompare(b.path,'en',{numeric:true}));
-  if(!entries.length&&!pages.length)continue;
+  if(!pages.length)continue;
   const card=el('section');card.append(el('strong',name));
   const grid=el('div',null,'grid');
   for(const n of pages){
@@ -213,15 +192,6 @@ function showTabs(all,p,q,v){
    grid.append(row)
   }
   card.append(grid);
-  if(entries.length&&!v){
-   card.append(el('p','Каталог DevTree · '+entries.length+' · порядок VisibleIndex, включая содержимое папок'));
-   const list=el('div',null,'row');
-   for(const t of entries){
-    const label=t.Name+' · '+t.TabType+(t.RemoveOnly?' · только выдача':'');
-    if(!q||label.toLowerCase().includes(q))list.append(el('span',label,t.TabType==='Folder'?'yes':''))
-   }
-   card.append(list)
-  }
   container.append(card)
  }
 }
@@ -234,14 +204,15 @@ function show(button,n){
  tip.style.top=Math.max(6,Math.min(innerHeight-h-6,r.top))+'px'
 }
 function itemButton(n,compact){
- const name=n.item.name,b=el('button',compact?name.split(' ').map(w=>w[0]).join('').slice(0,3):name,'cell');
+ const name=n.item.properties?.title||n.item.name,b=el('button',compact?name.split(' ').map(w=>w[0]).join('').slice(0,3):name,'cell');
+ b.classList.add(toneFor(n.item));
  b.setAttribute('aria-label',name+coord(n));
  b.onmouseenter=b.onfocus=()=>show(b,n);
  b.onmouseleave=b.onblur=hide;
  b.onclick=()=>{
-  hide();const dialog=$('card'),key=keyOf(n);
-  $('full').replaceChildren(describe(n));$('copy').value=notes.get(key)||'';
-  $('attach').onclick=()=>{const t=$('copy').value.trim();if(t)notes.set(key,t);else notes.delete(key);dialog.close()};
+  hide();const dialog=$('card');
+  $('full').replaceChildren(describe(n));
+  $('meta').textContent=n.item.path;$('art').textContent=n.item.icon||'';
   dialog.showModal()
  };
  return b
@@ -310,7 +281,7 @@ function render(){
   let tr=el('tr'),a=el('td',n.panel),b=el('td',vis(n.isVisible),tone(n.isVisible)),c=el('td'),it=n.item;
   a.append(el('code',n.path||'корень'));if(n.slot)a.append(el('strong',n.slot));
   b.append(el('small','Локально '+vis(n.local)));
-  c.append(el('strong',it?.name||n.text||kinds[n.kind]));
+  c.append(it?itemButton(n,false):el('strong',n.text||kinds[n.kind]));
   if(it){
    c.append(el('small','Количество? '+(it.stack??'—')+' · '+it.source));
    for(const g of [it.gem,...it.gems].filter(Boolean))c.append(el('div',(g.socket>=0?'Гнездо '+g.socket+' · '+g.name+' · ':'')+'ур. '+(g.level??'?')+' · опыт '+(g.experience??'—'),'yes'));
@@ -324,13 +295,11 @@ function render(){
  scroll.append(table);const previous=$('content').firstChild?.scrollTop||0;$('content').replaceChildren(scroll);scroll.scrollTop=previous
 }
 function update(data){
- if(imported&&data?.playerRef&&data.playerRef!==imported.player){imported=null;details={};$('import').textContent=''}
- notes.clear();$('deep').disabled=!data;
- snap=data;if(snap&&imported)reportDump();$('dump').disabled=!snap;
+ snap=data;$('dump').disabled=!snap;
  $('chips').replaceChildren();$('warn').textContent='';$('flagsInfo').textContent='';
  if(snap){
   const all=snap.nodes;
-  $('status').textContent=new Date(snap.time).toLocaleTimeString()+' · '+snap.status+' · '+snap.readMs.toFixed(1)+' мс · элементов '+all.length+' · предметов '+all.filter(n=>n.item).length;
+  $('status').textContent=new Date(snap.time).toLocaleTimeString()+' · '+snap.status+' · '+snap.readMs.toFixed(1)+' мс · элементов '+all.length+' · предметов '+all.filter(n=>n.item).length+' · с модификаторами '+all.filter(n=>n.item?.properties?.affixes?.length).length;
   $('warn').textContent=[snap.limited?'Часть дерева пропущена по лимиту':'',snap.failed?'Не прочитано узлов или ссылок '+snap.failed:'',snap.flagOffset==null?'Видимость неизвестна':''].filter(Boolean).join(' · ');
   $('flagsInfo').textContent='Используется '+(snap.flagOffset==null?'—':hex(snap.flagOffset))+' · кандидаты '+(snap.flagCandidates.map(hex).join(', ')||'не найдены');
   for(const name of panels){
@@ -355,8 +324,10 @@ async function poll(){
    if(!paused&&!$('card').open&&time!==lastTime){update(d.snapshot);lastTime=time}
   }
  }catch{$('status').textContent='Нет связи с радаром';lastTime=''}
- await autoLoad();
+
  setTimeout(poll,650)
 }
+$('pictures').checked=localStorage.getItem('poe1.icons')!=='off';
+$('pictures').onchange=()=>localStorage.setItem('poe1.icons',$('pictures').checked?'on':'off');
 poll();
 </script></html>

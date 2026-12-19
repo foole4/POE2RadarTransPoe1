@@ -11,7 +11,7 @@ public sealed partial class Poe1Live
         int? GridColumns=null,int? GridRows=null);
     public sealed record PanelSnapshot(DateTimeOffset Time, int Width, int Height, string Status,
         int? FlagOffset, int[] FlagCandidates, int Failed, bool Limited, PanelNode[] Nodes,
-        PlayerEffect[] Buffs, PlayerSkill[] Skills, string PlayerStatus, double ReadMs, string? PlayerRef=null);
+        PlayerEffect[] Buffs, PlayerSkill[] Skills, string PlayerStatus, double ReadMs);
     static readonly (string Name,int Offset,int Index)[] PanelRoots = [
         ("Inventory",Ui.Inventory,47),("Stash",Ui.Stash,49),("Guild Stash",Ui.GuildStash,51),
         ("NPC",Ui.NpcDialog,-1),("Rewards",Ui.Rewards,-1),("Purchase",Ui.Purchase,117),
@@ -295,6 +295,6 @@ public sealed partial class Poe1Live
             return Empty("Смена зоны или окна");
         return new(time,width,height,flags==null ? "Не определён флаг видимости" :
             $"UI · шаг {stride} · масштаб {scale:F3}",flags,candidates,failed,limited,nodes.ToArray(),
-            lastBuffs,lastSkills,effectStatus,Elapsed(),$"0x{player:X}");
+            lastBuffs,lastSkills,effectStatus,Elapsed());
     }
 }

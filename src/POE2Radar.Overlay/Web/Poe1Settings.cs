@@ -16,7 +16,6 @@ public sealed record Poe1PluginOptions
 public sealed record Poe1PanelOptions
 {
     public bool Enabled { get; init; }
-    public bool AutoDeep { get; init; }
     public bool AtlasNodes { get; init; } = true;
     public int AtlasZoom { get; init; } = 50;
     public bool Absolute { get; init; }

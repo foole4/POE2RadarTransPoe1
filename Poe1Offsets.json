@@ -361,6 +361,15 @@
       },
       "Inventory.anchor": "PlayerInventory 936x390 после Flask 390x156. Индексы выше сдвигаются на индекс рюкзака минус 35.",
       "Grid.pitch": "78 UI, Quad 39. Размер выводится из геометрии группы.",
+      "Mods.native": {
+        "status": "Экспериментально. База полей заголовка не подтверждена.",
+        "vectors": "Поиск в Mods от 0x10 до 0x2E8 с шагом 8, не более 24 записей на вектор",
+        "recordStride": "0x38",
+        "recordValues": "begin +0, end +8, int32",
+        "recordDefinition": "+0x28 -> row -> UTF16",
+        "headerCandidate": "от вектора имени +0x18 identified, +0x20 rarity, +0x28 первый вектор, +0xD0 ilvl, +0xD4 required",
+        "weaponCandidate": "Weapon +0x28 -> row, +0x14 min, +0x18 max, +0x1C ms, +0x20 crit"
+      },
       "Quality.candidate": "0x18",
       "Sockets.socketedEntities": "0x48, 6 указателей с шагом 8. Кандидат по сравнению с ExileApi, прежнее 0x30 давало только первые три гема.",
       "SkillGem.levelCandidates": [
