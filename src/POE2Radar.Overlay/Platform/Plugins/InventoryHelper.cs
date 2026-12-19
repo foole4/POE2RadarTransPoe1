@@ -1,4 +1,4 @@
-using System.Numerics;
+using Vector2 = System.Numerics.Vector2;
 using POE2Radar.Core.Game;
 namespace POE2Radar.Overlay.Platform.Plugins;
 
