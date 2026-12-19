@@ -28,6 +28,7 @@ internal interface IJob
 internal sealed class Runtime : IDisposable
 {
     readonly Queue<(int Key,IJob Job)> queue=new();
+    public bool Busy => queue.Count != 0;
     readonly PlatformInput input=new();
     readonly HashSet<int> pressed=[];
     uint zone;

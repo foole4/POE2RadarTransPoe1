@@ -1,3 +1,6 @@
+#if POE1_ONLY
+return POE2Radar.Overlay.Poe1Radar.Run(args);
+#else
 using POE2Radar.Core;
 using POE2Radar.Overlay;
 
@@ -38,3 +41,4 @@ app.Run();
 
 Console.WriteLine("Done.");
 return 0;
+#endif

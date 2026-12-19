@@ -15,6 +15,16 @@
     <Version>0.19.3</Version>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(Poe1Only)' == 'true'">
+    <DefineConstants>$(DefineConstants);POE1_ONLY</DefineConstants>
+    <OutputPath>bin/Platform/</OutputPath>
+    <IntermediateOutputPath>obj/Platform/$(TargetFramework)/</IntermediateOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(Poe1Only)' == 'true'">
+    <Compile Remove="RadarApp.cs;UpdateChecker.cs;Overlay/OverlayRenderer.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\POE2Radar.Core\POE2Radar.Core.csproj" />
   </ItemGroup>
@@ -35,4 +45,7 @@
     <EmbeddedResource Include="Assets\AtlasIcons\*.png" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(Poe1Only)' == 'true'">
+    <EmbeddedResource Remove="Web/default_watched.json;Assets/AtlasIcons/*.png" />
+  </ItemGroup>
 </Project>

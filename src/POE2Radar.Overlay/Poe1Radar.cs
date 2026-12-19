@@ -136,7 +136,11 @@ internal static class Poe1Radar
                     if (toggle.Update(active, Down(9), Down(0x77), Down(0x12) || Down(0x11) || Down(0x10)))
                         nextFrame = 0;
                     if (now < nextFrame && visible == active) { Thread.Sleep(2); continue; }
-                    nextFrame = now + (active ? (runtime!=null || site.Settings.Plugins.Hotkeys || site.Settings.ExploreInput ? 16 : 55) : 400);
+                    var prefs=site.Settings;
+                    bool fast=runtime!=null
+                        ? runtime.Busy || prefs.Platform.Inventory || prefs.Platform.Map
+                        : prefs.Plugins.Hotkeys || prefs.ExploreInput;
+                    nextFrame = now + (active ? (fast ? 16 : 55) : 400);
                     var sampleStart = Stopwatch.GetTimestamp();
                     var frame = live.Sample(now);
                     if (active)
@@ -162,10 +166,11 @@ internal static class Poe1Radar
                     if(runtime!=null)
                     {
                         var p=settings.Plugins;
+                        bool busy=runtime.Busy;
                         settings=settings with {
                             Explore=settings.Explore || settings.Platform.Map,
-                            Panels=settings.Panels with { Enabled=true,Interval=200,Absolute=false },
-                            Plugins=p with { Hotkeys=false, Signs=p.Signs with {Visible=true}, Loot=p.Loot with {Visible=true} }
+                            Panels=busy ? settings.Panels with { Enabled=true,Interval=200,Absolute=false } : settings.Panels,
+                            Plugins=busy ? p with { Hotkeys=false, Signs=p.Signs with {Visible=true}, Loot=p.Loot with {Visible=true} } : p with { Hotkeys=false }
                         };
                     }
                     if (frame != null)
