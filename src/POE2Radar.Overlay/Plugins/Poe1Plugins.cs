@@ -80,11 +80,27 @@ internal sealed class Poe1Plugins
     {
         if (!options.Enabled || Panels is not { } view) return;
         int drawn=0;
-        foreach (var node in view.Nodes)
+        var atlas=view.Nodes.FirstOrDefault(n=>n.Panel=="Atlas" && n.Path=="0");
+        var boxes=new HashSet<(int,int,int,int)>();
+        foreach (var source in view.Nodes.OrderByDescending(n=>n.Item!=null))
         {
+            var node=source;
+            if (source.Panel=="Atlas" && source.Kind=="map")
+            {
+                // Canvas coordinates use an independent zoom, centred horizontally.
+                if (atlas==null || source.Path.LastIndexOf('/')!=1 || source.Width<view.Height*.022f ||
+                    source.Width>view.Height*.055f || Math.Abs(source.Width-source.Height)>1) continue;
+                float zoom=options.AtlasZoom/100f;
+                node=source with {
+                    X=view.Width/2f+(source.X-atlas.X-atlas.Width/2)*zoom,
+                    Y=source.Y*zoom, Width=source.Width*zoom, Height=source.Height*zoom
+                };
+            }
             if (options.Muted.Contains(node.Panel) || node.IsVisible!=true || node.Width<3 || node.Height<3 ||
                 node.X<0 || node.Y<0 || node.X+node.Width>view.Width+1 || node.Y+node.Height>view.Height+1 ||
                 !options.Styles.TryGetValue(node.Kind,out var style) || !style.Visible) continue;
+            if (!boxes.Add(((int)Math.Round(node.X),(int)Math.Round(node.Y),
+                (int)Math.Round(node.Width),(int)Math.Round(node.Height)))) continue;
             outline(node,style);
             if (++drawn==1200) break;
         }

@@ -7,10 +7,11 @@ public sealed partial class Poe1Live
 {
     public sealed record PanelNode(string Panel, string Path, string Kind, string? Text,
         bool? Local, bool? IsVisible, float X, float Y, float Width, float Height,
-        string? Slot, int? Column, int? Row, int? Columns, int? Rows, PanelItem? Item);
+        string? Slot, int? Column, int? Row, int? Columns, int? Rows, PanelItem? Item,
+        int? GridColumns=null,int? GridRows=null);
     public sealed record PanelSnapshot(DateTimeOffset Time, int Width, int Height, string Status,
         int? FlagOffset, int[] FlagCandidates, int Failed, bool Limited, PanelNode[] Nodes,
-        PlayerEffect[] Buffs, PlayerSkill[] Skills, string PlayerStatus, double ReadMs);
+        PlayerEffect[] Buffs, PlayerSkill[] Skills, string PlayerStatus, double ReadMs, string? PlayerRef=null);
     static readonly (string Name,int Offset,int Index)[] PanelRoots = [
         ("Inventory",Ui.Inventory,47),("Stash",Ui.Stash,49),("Guild Stash",Ui.GuildStash,51),
         ("NPC",Ui.NpcDialog,-1),("Rewards",Ui.Rewards,-1),("Purchase",Ui.Purchase,117),
@@ -106,6 +107,48 @@ public sealed partial class Poe1Live
     PlayerSkill[] lastSkills=[];
     string effectStatus="";
 
+    static void ProjectGrids(List<PanelNode> nodes,float scale)
+    {
+        var parents=nodes.ToDictionary(n=>(n.Panel,n.Path));
+        var groups=Enumerable.Range(0,nodes.Count).Where(i=>nodes[i].Item!=null)
+            .GroupBy(i=>(nodes[i].Panel,Parent:nodes[i].Path[..Math.Max(0,nodes[i].Path.LastIndexOf('/'))]));
+        foreach (var group in groups)
+        {
+            if (!parents.TryGetValue(group.Key,out var parent)) continue;
+            int cols=parent.Slot switch {
+                "Рюкзак"=>12, "Флаконы"=>5,
+                _ when parent.Panel=="Atlas" && Math.Abs(parent.Width/scale-312)<2=>4,
+                _ when Math.Abs(parent.Width/scale-936)<2=>12,
+                _=>0
+            };
+            if (cols==0) continue;
+            static bool Aligned(float v)=>Math.Abs(v-MathF.Round(v))<.06f;
+            bool Fits(PanelNode n,float pitch)
+            {
+                float x=(n.X-parent.X)/pitch,y=(n.Y-parent.Y)/pitch,w=n.Width/pitch,h=n.Height/pitch;
+                return w is >=.95f and <=2.05f && h is >=.95f and <=4.05f &&
+                    x>=-.05f && y>=-.05f && x+w<=parent.Width/pitch+.05f && y+h<=parent.Height/pitch+.05f &&
+                    Aligned(x)&&Aligned(y)&&Aligned(w)&&Aligned(h);
+            }
+            // Both stash types fill the same area. Use all siblings before
+            // deciding whether a 78-unit square is one cell or four.
+            if (parent.Panel is "Guild Stash" or "Stash" &&
+                group.Count(i=>Fits(nodes[i],parent.Width/24))>group.Count(i=>Fits(nodes[i],parent.Width/12)))
+                cols=24;
+            float pitch=parent.Width/cols;
+            if (pitch<=0 || !Aligned(parent.Height/pitch)) continue;
+            int Cells(float px)=>(int)MathF.Round(px/pitch);
+            foreach (int i in group)
+            {
+                var n=nodes[i];
+                if (Fits(n,pitch)) nodes[i]=n with {
+                    Column=Cells(n.X-parent.X),Row=Cells(n.Y-parent.Y),Columns=Cells(n.Width),Rows=Cells(n.Height),
+                    GridColumns=cols,GridRows=Cells(parent.Height)
+                };
+            }
+        }
+    }
+
     public PanelSnapshot ReadPanels(int width,int height,int flagOverride,bool absolute)
     {
         long started=System.Diagnostics.Stopwatch.GetTimestamp();
@@ -185,50 +228,37 @@ public sealed partial class Poe1Live
             var kind=isRoot ? "panel" : item!=null ? "item" : PanelKind(work.Panel,path,caption);
             if (work.Panel=="Inventory" && work.Depth==2 && work.Slot!=null) kind="slot";
             if (isRoot || kind=="page") pages.Add((work.Address,local));
-            int? x=null,y=null,w=null,h=null;
-            if (item!=null && work.ParentSize.X>0 && size.X>0)
-            {
-                // Infer pitch only for rectangular inventories with aligned cells.
-                var rel=pos-work.Origin;
-                int iw=BitConverter.ToInt32(buffer,Ui.Item+8), ih=BitConverter.ToInt32(buffer,Ui.Item+12);
-                float pitch=work.Slot=="Рюкзак" ? work.ParentSize.X/12 :
-                    work.Slot=="Флаконы" ? work.ParentSize.X/5 :
-                    item.Source=="+0x450" && iw is >=1 and <=4 && ih is >=1 and <=4 &&
-                    Math.Abs(size.X/iw-size.Y/ih)<1 ? size.X/iw : 0;
-                // Normal and quad grids cover the same nominal 936 UI units.
-                // Reject irregular special-tab slots instead of guessing their indices.
-                if (pitch==0 && Math.Abs(work.ParentSize.X-936)<4)
-                {
-                    if (work.Panel=="Purchase" || Math.Abs(size.X-78)<1 || Math.Abs(size.Y-78)<1) pitch=78;
-                    if (work.Panel is "Stash" or "Guild Stash" && (Math.Abs(size.X-39)<1 || Math.Abs(size.Y-39)<1)) pitch=39;
-                }
-                if (pitch>1 && rel.X>=-1 && rel.Y>=-1 && rel.X+size.X<=work.ParentSize.X+2 &&
-                    rel.Y+size.Y<=work.ParentSize.Y+2 && size.X>=pitch*.95f && size.Y>=pitch*.95f)
-                {
-                    static bool Aligned(float v)=>Math.Abs(v-MathF.Round(v))<.08f;
-                    if (Aligned(rel.X/pitch)&&Aligned(rel.Y/pitch)&&Aligned(size.X/pitch)&&Aligned(size.Y/pitch))
-                    {
-                        x=(int)MathF.Round(rel.X/pitch); y=(int)MathF.Round(rel.Y/pitch);
-                        w=(int)MathF.Round(size.X/pitch); h=(int)MathF.Round(size.Y/pitch);
-                    }
-                }
-            }
+            // Special tabs place a single item in a dedicated slot. Its inner
+            // offset may be a virtual grid position outside the actual window.
+            if (item!=null && !absolute && work.Panel is ("Stash" or "Guild Stash") &&
+                size.X is >0 and <100 && XY.Distance(size,work.ParentSize)<1)
+                pos=work.Origin;
             nodes.Add(new(work.Panel,path,kind,caption,local,visible,pos.X*scale,pos.Y*scale,
-                size.X*scale,size.Y*scale,work.Slot,x,y,w,h,item));
+                size.X*scale,size.Y*scale,work.Slot,null,null,null,null,item));
             if (visible==false) continue;
             if (BitConverter.ToInt64(buffer,Ui.Children)==BitConverter.ToInt64(buffer,Ui.Children+8)) continue;
             if (work.Depth>=22) { limited=true; continue; }
             var list=ChildrenOf(work.Address,Ui.Children,stride,4096);
             if (list==null) { failed++; continue; }
+            int? shift=null;
+            if (work.Panel=="Inventory" && path=="3")
+            {
+                // Decorations inserted before the equipment block vary per session.
+                for (int j=35;j<list.Length && j<256;j++)
+                    if (AddressOk(list[j]) && XY.Distance(Value<XY>(list[j]+Ui.Size),new XY(936,390))<2 &&
+                        AddressOk(list[j-1]) && XY.Distance(Value<XY>(list[j-1]+Ui.Size),new XY(390,156))<2)
+                    { shift=j-35; break; }
+            }
             for (int i=0;i<list.Length;i++)
             {
                 if (queue.Count+seen.Count>=6000) { limited=true;break; }
                 if (!AddressOk(list[i])) continue;
-                var slot=work.Panel=="Inventory" && path=="3" ? Equipment.GetValueOrDefault(i) : work.Slot;
+                var slot=shift is int delta ? Equipment.GetValueOrDefault(i-delta) : work.Slot;
                 queue.Enqueue(new(work.Panel,list[i],work.Address,isRoot?i.ToString():path+"/"+i,
                     pos,size,visible,slot,work.Depth+1));
             }
         }
+        ProjectGrids(nodes,scale);
         if (pages.Any(p=>Visible(p.Address)!=p.Visible)) return Empty("Переключение вкладки");
         if (player!=effectPlayer || Environment.TickCount64>=nextEffects)
         {
@@ -243,6 +273,6 @@ public sealed partial class Poe1Live
             return Empty("Смена зоны или окна");
         return new(time,width,height,flags==null ? "Не определён флаг видимости" :
             $"UI · шаг {stride} · масштаб {scale:F3}",flags,candidates,failed,limited,nodes.ToArray(),
-            lastBuffs,lastSkills,effectStatus,Elapsed());
+            lastBuffs,lastSkills,effectStatus,Elapsed(),$"0x{player:X}");
     }
 }

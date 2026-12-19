@@ -4,7 +4,7 @@ public sealed partial class Poe1Live
 {
     public sealed record PanelGem(int Socket, string Name, string Path, int? Level, uint? Experience);
     public sealed record PanelItem(string Name, string Path, string? Icon, int? Stack, PanelGem? Gem,
-        PanelGem[] Gems, string Source);
+        PanelGem[] Gems, string Source, int? Quality=null, string? Instance=null);
     public sealed record PlayerEffect(string Name, int? Charges, float? Seconds);
     public sealed record PlayerSkill(int Id, string? Name, int? Uses);
 
@@ -65,17 +65,24 @@ public sealed partial class Poe1Live
                 // Six contiguous slots, including empty sockets. Do not compact indices.
                 for (int i=0;i<6;i++)
                 {
-                    var child=Ptr(sockets+0x30+8*i);
+                    var child=Ptr(sockets+0x48+8*i);
                     if (!AddressOk(child)) continue;
                     var gem=ReadPanelGem(child,Metadata(child),i);
-                    if (gem!=null && Ptr(sockets+0x30+8*i)==child) gems.Add(gem);
+                    if (gem!=null && Ptr(sockets+0x48+8*i)==child) gems.Add(gem);
                 }
+            }
+            int? quality=null;
+            var qualityComponent=Owned(item,"Quality\0"u8);
+            if (qualityComponent!=0)
+            {
+                var q=Value<int>(qualityComponent+0x18);
+                if (q is >0 and <=100) quality=q;
             }
             var standalone=ReadPanelGem(item,path,-1);
             string name=standalone?.Name ?? ItemName(item,path);
             if (Ptr(node+offset)!=item || Metadata(item)!=path) return null;
             return new(name,path,icon,quantity is >0 and <=1000000 ? quantity : null,
-                standalone,gems.ToArray(),$"+0x{offset:X}");
+                standalone,gems.ToArray(),$"+0x{offset:X}",quality,$"0x{item:X}");
         }
         return null;
     }

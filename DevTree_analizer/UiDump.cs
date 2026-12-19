@@ -21,7 +21,7 @@ public partial class DevPlugin
     private Task<string> _dumpWrite;
     private string _dumpStatus = "";
     private bool _includeAllText;
-    private bool _panelDump, _panelFrames;
+    private bool _deepDump, _panelDump, _panelFrames;
     private string _panelError = "";
 
     private void DrawUiDumpButton()
@@ -33,17 +33,25 @@ public partial class DevPlugin
         {
             if (ImGui.Button("Save UI dump (3s)"))
             {
-                _panelDump = false;
+                _deepDump = _panelDump = false;
                 _dumpDue = Environment.TickCount64 + 3000;
                 _dumpStatus = "";
             }
             ImGui.SameLine();
             if (ImGui.Button("Save panels & skills (3s)"))
             {
+                _deepDump = false;
                 _panelDump = true;
                 _dumpDue = Environment.TickCount64 + 3000;
                 _dumpStatus = "";
             }
+            if (ImGui.Button("Save deep dump (3s)"))
+            {
+                _deepDump = true;
+                _dumpDue = Environment.TickCount64 + 3000;
+                _dumpStatus = "";
+            }
+            ImGui.TextUnformatted("Deep includes loaded items, mods and UI. May pause briefly.");
             ImGui.Checkbox("Include other UI text (may include chat)", ref _includeAllText);
         }
         else if (_dumpDue != 0)
@@ -69,8 +77,10 @@ public partial class DevPlugin
             }
             if (_dumpDue == 0 || Environment.TickCount64 < _dumpDue) return;
             _dumpDue = 0;
-            var data = _panelDump ? CapturePanels() : CaptureUiDump();
-            var prefix = _panelDump ? "panels" : "ui";
+            object data = _deepDump ? new {
+                schema = "poe1-deep/1", panels = CapturePanels(true), tree = CaptureUiDump()
+            } : _panelDump ? CapturePanels() : CaptureUiDump();
+            var prefix = _deepDump ? "deep" : _panelDump ? "panels" : "ui";
             _dumpWrite = Task.Run(() => WriteUiDump(data, prefix));
         }
         catch (Exception e) { _dumpStatus = "UI dump failed: " + e.Message; }

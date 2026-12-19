@@ -16,6 +16,7 @@ public sealed record Poe1PluginOptions
 public sealed record Poe1PanelOptions
 {
     public bool Enabled { get; init; }
+    public int AtlasZoom { get; init; } = 50;
     public bool Absolute { get; init; }
     public string[] Muted { get; init; } = [];
     public int Flags { get; init; }
@@ -25,10 +26,10 @@ public sealed record Poe1PanelOptions
         ["panel"]=new("#849bbd",1,false), ["item"]=new("#5ee8bf",2),
         ["slot"]=new("#92bafa",1,false), ["text"]=new("#ffcd78",1),
         ["tab"]=new("#79beff",2), ["subtab"]=new("#d3a3ff",2),
-        ["switch"]=new("#ef94bb",2), ["map"]=new("#ffd07c",1,false),
+        ["switch"]=new("#ef94bb",2), ["map"]=new("#ffd07c",1),
         ["page"]=new("#b5e08c",1,false), ["node"]=new("#8d969e",1,false)
     };
-    public bool Valid() => Muted is { Length: <=16 } && Muted.All(n=>n is { Length: >0 and <=32 }) && Interval is >=150 and <=3000 &&
+    public bool Valid() => AtlasZoom is >=25 and <=150 && Muted is { Length: <=16 } && Muted.All(n=>n is { Length: >0 and <=32 }) && Interval is >=150 and <=3000 &&
         (Flags==0 || Flags is >=0x100 and <=0x260 && Flags%4==0) &&
         Styles is { Count:10 } && new Poe1PanelOptions().Styles.Keys.All(k=>
             Styles.TryGetValue(k,out var style) && Poe1Settings.StyleValid(style,5));

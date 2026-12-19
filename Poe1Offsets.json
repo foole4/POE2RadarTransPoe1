@@ -359,7 +359,10 @@
         "widthCandidate": "0x458",
         "heightCandidate": "0x45C"
       },
-      "Sockets.socketedEntities": "0x30, 6 указателей с шагом 8",
+      "Inventory.anchor": "PlayerInventory 936x390 после Flask 390x156. Индексы выше сдвигаются на индекс рюкзака минус 35.",
+      "Grid.pitch": "78 UI, Quad 39. Размер выводится из геометрии группы.",
+      "Quality.candidate": "0x18",
+      "Sockets.socketedEntities": "0x48, 6 указателей с шагом 8. Кандидат по сравнению с ExileApi, прежнее 0x30 давало только первые три гема.",
       "SkillGem.levelCandidates": [
         "0x2C",
         "0x1C",

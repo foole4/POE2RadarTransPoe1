@@ -59,7 +59,7 @@ public partial class DevPlugin
     }
 
     // These describe the installed interop types, not verified addresses in the game.
-    private static object LayoutHints()
+    private static object LayoutHints(bool deep)
     {
         string[] names = {
             "InventoryOffsets", "NormalInventoryItemOffsets", "ServerDataOffsets",
@@ -70,20 +70,20 @@ public partial class DevPlugin
         var assembly = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "GameOffsets");
         if (assembly == null) return null;
         var layouts = new Dictionary<string,Dictionary<string,string>>();
-        foreach (var type in assembly.GetTypes().Where(t => names.Contains(t.Name)))
+        foreach (var type in assembly.GetTypes().Where(t => names.Contains(t.Name) || deep && t.IsValueType && !t.IsEnum && !t.ContainsGenericParameters && t.Name.EndsWith("Offsets")))
         {
             var hints = new Dictionary<string,string>();
             foreach (var field in type.GetFields(BindingFlags.Instance | BindingFlags.Public))
             {
                 try { hints[field.Name] = $"0x{System.Runtime.InteropServices.Marshal.OffsetOf(type,field.Name).ToInt64():X}"; }
-                catch (ArgumentException) { hints[field.Name] = null; }
+                catch (Exception) { hints[field.Name] = null; }
             }
             layouts[type.Name] = hints;
         }
         return new { assembly = assembly.FullName, layouts };
     }
 
-    private object CapturePanels()
+    private object CapturePanels(bool deep=false)
     {
         var started = DateTimeOffset.UtcNow;
         var state = GameController.IngameState;
@@ -147,10 +147,44 @@ public partial class DevPlugin
             return double.IsFinite(r.X) && double.IsFinite(r.Y) && double.IsFinite(r.Width) && double.IsFinite(r.Height)
                 ? new { x = r.X, y = r.Y, width = r.Width, height = r.Height } : null;
         }
-        object Gem(Entity e) => e == null ? null : new {
+        var details = new Dictionary<string,object>();
+        object Gem(Entity e)
+        {
+            Inspect(e);
+            return e == null ? null : new {
             address = Id(e.Address), path = e.Path, name = Safe("Base", () => e.GetComponent<Base>()?.Name),
             gem = Safe("SkillGem", () => Fields(e.GetComponent<SkillGem>(), "Level MaxLevel TotalExpGained"))
-        };
+            };
+        }
+        void Inspect(Entity e)
+        {
+            if (!deep || e == null || e.Address == 0 || details.ContainsKey(Id(e.Address))) return;
+            if (details.Count >= 1800) { truncated = true; return; }
+            details[Id(e.Address)] = Safe("Detail", () => {
+                var mods = Safe("Mods", () => e.GetComponent<Mods>()) as Mods;
+                object Group(string key) => Safe(key, () => {
+                    var list = mods?.GetType().GetProperty(key)?.GetValue(mods) as System.Collections.IEnumerable;
+                    return list == null ? null : Rows(key, () => list.Cast<object>(), 64, mod => new {
+                        fields = Fields(mod,"RawName Name DisplayName Group Level Value1 Value2 Value3 Value4 Translation"),
+                        record = Safe("ModRecord", () => Fields(mod.GetType().GetProperty("ModRecord")?.GetValue(mod),
+                            "Key MinLevel Tier AffixType Domain TypeName UserFriendlyName"))
+                    });
+                });
+                return new {
+                    path = e.Path,
+                    basis = Safe("Base", () => Fields(e.GetComponent<Base>(),
+                        "Name ItemCellsSizeX ItemCellsSizeY InfluenceFlag isCorrupted isSynthesized")),
+                    quality = Safe("Quality", () => Fields(e.GetComponent<Quality>(), "ItemQuality")),
+                    stack = Safe("Stack", () => Fields(e.GetComponent<ExileCore.PoEMemory.Components.Stack>(), "Size FullStack")),
+                    weapon = Safe("Weapon", () => Fields(e.GetComponent<Weapon>(),
+                        "WeaponType DamageMin DamageMax AttackTime CritChance WeaponRange")),
+                    sockets = Safe("Sockets", () => Fields(e.GetComponent<Sockets>(), "NumberOfSockets LargestLinkSize IsRGB")),
+                    mods = Fields(mods,"UniqueName Identified ItemRarity ItemLevel RequiredLevel IsMirrored CountFractured Synthesised"),
+                    groups = new[] { "ImplicitMods","ExplicitMods","EnchantedMods","FracturedMods","ScourgeMods","CrucibleMods","SynthesisMods" }
+                        .ToDictionary(k=>k,Group)
+                };
+            });
+        }
         int remaining = 1800;
         object Item(Entity e)
         {
@@ -241,8 +275,8 @@ public partial class DevPlugin
             inventories = Rows("Player", () => server.PlayerInventories, 256, Holder),
             guildInventories = Rows("Guild", () => server.GuildInventories, 256, Holder),
             npcInventories = Rows("NPC", () => server.NPCInventories, 64, Holder),
-            layoutHints = Safe("LayoutHints", LayoutHints),
-            errors, truncated, finished = DateTimeOffset.UtcNow
+            layoutHints = Safe("LayoutHints", () => LayoutHints(deep)),
+            details, errors, truncated, finished = DateTimeOffset.UtcNow
         };
         if (GameController.IngameState?.IngameUi?.Address != ui.Address || GameController.Player?.Address != player.Address)
             throw new InvalidOperationException("Character or UI changed during capture.");

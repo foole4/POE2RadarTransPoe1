@@ -15,6 +15,11 @@ input[type=number]{width:85px}#styles,.grid{display:grid;gap:10px;grid-template-
 .yes,#save{color:#82e2bf}.no{color:#aca193}.unknown,#warn{color:#f6ae78}.spacer{flex:1}
 #chips{margin:14px 0}#chips button{font-size:13px}summary{cursor:pointer}#status{color:#efd7ad}
 @media(max-width:650px){body{padding:10px}section{padding:10px}h1{font-size:25px}}
+.cell{background:#19352f;border-color:#438c7d}.cell:hover,.cell:focus-visible{outline:2px solid #ffcf85;background:#53402c}
+#tip,dialog{background:#171614;color:#eee0cf;border:1px solid #ae8752;box-shadow:0 8px 35px #000b;border-radius:9px;padding:15px;max-height:90vh;width:min(470px,95vw);overflow:auto}
+#tip{position:fixed;pointer-events:none;z-index:10;font-size:14px}dialog::backdrop{background:#0009}
+.info{overflow-wrap:anywhere}.info strong{display:block;font-size:17px}.info code,.info strong:not(:first-child){margin-top:8px}
+.note{white-space:pre-wrap}textarea{display:block;width:100%;margin:12px 0;background:#100f0e;color:inherit}
 </style>
 <header><nav><a href="/">← Радар</a><a href="/plugins">Плагины</a></nav><span id="save" role="status">Подключение…</span></header>
 <h1>Интерфейс и предметы</h1>
@@ -29,6 +34,7 @@ input[type=number]{width:85px}#styles,.grid{display:grid;gap:10px;grid-template-
 <details><summary>Рамки в игре и калибровка</summary>
 <p>Галочка включает рамки группы. Справа — цвет и толщина в пикселях. Подсветка панелей не участвует в F6 и F7.</p>
 <div id="styles"></div>
+<p>Для Atlas включите «Узлы карты» и окно Atlas. <label>Масштаб полотна, % <input type="number" id="atlasZoom" min="25" max="150" step="1"></label></p>
 <p>Окна с подсветкой</p><div class="row" id="windowList"></div>
 <hr><div class="row"><label>Позиции <select id="absolute"><option value="0">От родителя</option><option value="1">От окна игры</option></select></label>
 <label>Поле видимости <select id="flags"></select></label></div>
@@ -39,6 +45,14 @@ input[type=number]{width:85px}#styles,.grid{display:grid;gap:10px;grid-template-
 <div id="filters" class="row" style="margin:16px 0"><select id="panel"><option value="">Все окна</option></select>
 <select id="visibility"><option value="">Любая видимость</option><option value="true">IsVisible True</option><option value="false">IsVisible False</option><option value="?">Неизвестно</option></select>
 <input type="search" placeholder="Имя, гем, путь, Metadata…" id="search"></div>
+<details><summary>Свойства предметов · импорт DevTree</summary>
+<p>Необязательно. Используйте глубокий дамп той же игровой сессии без Hide Addresses. Сопоставление по адресу и пути не гарантирует совпадения после замены предмета. Файл читается только в браузере. Данные сбрасываются при смене снимка.</p>
+<input type="file" accept=".json" id="deep" disabled><small id="import"></small></details>
+<small>Наведите курсор для просмотра. Нажмите для подробностей и добавления текста из игры.</small>
+<div id="tip" hidden></div><dialog id="card"><button style="float:right" onclick="this.closest('dialog').close()">Закрыть</button><div id="full"></div>
+<p>Скопируйте описание в игре через Ctrl+C над предметом. Вставьте его сюда для текущего снимка. Чтобы снимок сохранился при возврате в игру, заранее нажмите «Пауза просмотра».</p>
+<textarea id="copy" rows="6" maxlength="16000" placeholder="Название, свойства, модификаторы…"></textarea>
+<button id="attach">Сохранить в карточке</button></dialog>
 <div id="layouts"></div><p id="summary"></p><div id="content"></div><div class="row" id="pager"><button id="prev">←</button><span id="page"></span><button id="next">→</button></div>
 </section>
 <script>
@@ -66,10 +80,11 @@ function init(data){
  }
  $('flags').add(new Option('Автоматически',0));
  for(let i=256;i<=608;i+=4)$('flags').add(new Option(hex(i),i));
- for(const key of ['enabled','interval','flags','absolute']){
+ for(const key of ['enabled','interval','flags','absolute','atlasZoom']){
   const input=$(key);input.disabled=false;
   if(key==='enabled')input.checked=options.enabled;else input.value=+options[key];
   input.onchange=()=>{
+   if(key==='atlasZoom')input.value=Math.max(25,Math.min(150,Math.round(+input.value||50)));
    if(key==='interval')input.value=Math.max(150,Math.min(3000,Math.round(+input.value||350)));
    options[key]=key==='enabled'?input.checked:key==='absolute'?!!+input.value:+input.value;save();
   }
@@ -94,34 +109,113 @@ function effectCards(){
  if(!grid.childElementCount)grid.append(el('p','Нет подтверждённых записей. Пустой список не доказывает отсутствие эффектов.'));
  $('content').replaceChildren(grid)
 }
+let details={},notes=new Map();
+const keyOf=n=>JSON.stringify([n.item.instance,n.item.path]);
+const coord=n=>n.column==null?'': ' · X '+n.column+' Y '+n.row+' · '+n.columns+'×'+n.rows;
+function describe(n){
+ const it=n.item,path=it.path.split('/'),info=el('div',null,'info');
+ info.append(el('strong',it.name),el('small',n.panel+(n.slot?' · '+n.slot:'')+coord(n)),
+  el('div',path.slice(2,-1).join(' / ')||path.at(-1)));
+ if(it.stack!=null)info.append(el('div','Количество · '+it.stack));
+ if(it.quality!=null)info.append(el('div','Качество? +'+it.quality+'%'));
+ for(const g of [it.gem,...it.gems].filter(Boolean))
+  info.append(el('div',(g.socket>=0?'#'+g.socket+' '+g.name+' · ':'')+'ур. '+(g.level??'?')+' · опыт '+(g.experience??'—'),'yes'));
+ const d=details[it.instance],note=notes.get(keyOf(n));
+ if(d?.path===it.path){
+  info.append(el('strong','Снимок DevTree'));
+  for(const part of [d.mods,d.basis,d.stack,d.quality,d.weapon,d.sockets]){
+   const line=Object.entries(part||{}).filter(([k,v])=>k!=='address'&&v!=null&&v!==false&&v!=='').map(([k,v])=>k+' '+v).join(' · ');
+   if(line)info.append(el('div',line))
+  }
+  for(const [group,mods] of Object.entries(d.groups||{})){
+   if(!mods?.length)continue;
+   info.append(el('small',group));
+   for(const m of mods){
+    const f=m?.fields;if(!f)continue;
+    info.append(el('div',f.Translation||[f.DisplayName||f.Name||f.RawName,...[f.Value1,f.Value2,f.Value3,f.Value4].filter(v=>v!=null)].join(' '),'yes'))
+   }
+  }
+ }else if(!note)info.append(el('small','Модификаторы не прочитаны. Нажмите, чтобы добавить текст предмета.'));
+ if(note)info.append(el('strong','Текст из игры · вручную'),el('div',note,'note'));
+ info.append(el('code',it.path));if(it.icon)info.append(el('code',it.icon));
+ return info
+}
+$('deep').onchange=async e=>{
+ const file=e.target.files[0];if(!file||!snap)return;
+ const current=snap;
+ try{
+  const data=JSON.parse(await file.text());
+  if(data.schema!=='poe1-deep/1'||!data.panels?.details)throw Error('Нужен JSON Save deep dump');
+  if(data.panels.hidden)throw Error('При Hide Addresses сопоставление недоступно');
+  if(!current.playerRef||data.panels.player!==current.playerRef)throw Error('Адрес персонажа изменился. Нужен дамп текущей сессии.');
+  if(current!==snap)throw Error('Снимок сменился. Поставьте просмотр на паузу.');
+  const found=current.nodes.filter(n=>n.item&&data.panels.details[n.item.instance]?.path===n.item.path);
+  details=Object.fromEntries(found.map(n=>[n.item.instance,data.panels.details[n.item.instance]]));
+  $('import').textContent='Совпало предметов · '+found.length+' · '+data.panels.started+(data.panels.truncated?' · выгрузка ограничена':'');
+  render()
+ }catch(err){$('import').textContent=err.message}
+ e.target.value=''
+};
+const tip=$('tip');
+function hide(){tip.hidden=true}
+function show(button,n){
+ tip.replaceChildren(describe(n));tip.hidden=false;
+ const r=button.getBoundingClientRect(),w=tip.offsetWidth,h=tip.offsetHeight;
+ tip.style.left=Math.max(6,r.right+w+12<innerWidth?r.right+8:r.left-w-8)+'px';
+ tip.style.top=Math.max(6,Math.min(innerHeight-h-6,r.top))+'px'
+}
+function itemButton(n,compact){
+ const name=n.item.name,b=el('button',compact?name.split(' ').map(w=>w[0]).join('').slice(0,3):name,'cell');
+ b.setAttribute('aria-label',name+coord(n));
+ b.onmouseenter=b.onfocus=()=>show(b,n);
+ b.onmouseleave=b.onblur=hide;
+ b.onclick=()=>{
+  hide();const dialog=$('card'),key=keyOf(n);
+  $('full').replaceChildren(describe(n));$('copy').value=notes.get(key)||'';
+  $('attach').onclick=()=>{const t=$('copy').value.trim();if(t)notes.set(key,t);else notes.delete(key);dialog.close()};
+  dialog.showModal()
+ };
+ return b
+}
 function layouts(rows){
- const groups=new Map();
+ const groups=new Map(),other=new Map();
+ const add=(m,key,n)=>{if(!m.has(key))m.set(key,[]);m.get(key).push(n)};
  for(const n of rows){
-  if(n.column==null||!n.item||!n.columns||!n.rows)continue;
-  const key=n.panel+' · '+(n.slot||n.path.split('/').slice(0,-1).join('/'));
-  if(!groups.has(key))groups.set(key,[]);
-  groups.get(key).push(n);
+  if(!n.item)continue;
+  if(!n.gridColumns||!n.gridRows||n.gridColumns>24||n.gridRows>24||n.column==null||n.row==null||
+     n.column<0||n.row<0||n.column+n.columns>n.gridColumns||n.row+n.rows>n.gridRows){
+   add(other,n.panel,n);continue
+  }
+  add(groups,n.panel+' · '+(n.slot||n.path.split('/').slice(0,-1).join('/')),n)
  }
  for(const [key,items] of groups){
-  const cols=items[0].slot==='Рюкзак'?12:Math.max(...items.map(n=>n.column+n.columns));
-  const count=items[0].slot==='Рюкзак'?5:Math.max(...items.map(n=>n.row+n.rows));
-  if(cols>24||count>24||items.length<2&&items[0].slot!=='Рюкзак')continue;
-  const grid=el('div'),title=el('strong',key),info=el('p','Выберите предмет для просмотра. Границы построены по найденным ячейкам.');
-  grid.style.cssText='display:grid;gap:2px;margin-top:10px;max-width:'+cols*52+'px;grid-template-columns:repeat('+cols+',minmax(0,1fr));grid-template-rows:repeat('+count+',1fr);aspect-ratio:'+cols+'/'+count;
+  const cols=items[0].gridColumns,count=items[0].gridRows,used=new Set(),grid=el('div');
+  grid.style.cssText='display:grid;gap:2px;margin:10px 0 20px;max-width:'+cols*46+'px;grid-template-columns:repeat('+cols+',minmax(0,1fr));grid-template-rows:repeat('+count+',minmax(0,1fr));aspect-ratio:'+cols+'/'+count;
   for(let i=0;i<cols*count;i++){
    const c=el('div');c.style.cssText='border:1px solid #403a30;background:#141311;grid-column:'+(1+i%cols)+';grid-row:'+(1+Math.floor(i/cols));grid.append(c)
   }
+  let placed=0;
   for(const n of items){
-   const name=n.item.name,button=el('button',name.split(' ').map(w=>w[0]).join('').slice(0,3));
-   button.style.cssText='z-index:1;overflow:hidden;font-size:12px;padding:0;background:#19352f;border-color:#438c7d;grid-column:'+(1+n.column)+' / span '+n.columns+';grid-row:'+(1+n.row)+' / span '+n.rows;
-   button.title=name+' · X '+n.column+' Y '+n.row;
-   button.onclick=()=>{info.textContent=button.title+' · '+n.item.path};
-   grid.append(button)
+   const cells=[];
+   for(let y=n.row;y<n.row+n.rows;y++)for(let x=n.column;x<n.column+n.columns;x++)cells.push(y*cols+x);
+   if(cells.some(i=>used.has(i))){add(other,n.panel,n);continue}
+   cells.forEach(i=>used.add(i));placed++;
+   const b=itemButton(n,true);
+   b.style.cssText='z-index:1;overflow:hidden;font-size:12px;padding:0;grid-column:'+(1+n.column)+' / span '+n.columns+';grid-row:'+(1+n.row)+' / span '+n.rows;
+   grid.append(b)
   }
-  $('layouts').append(title,grid,info)
+  $('layouts').append(el('strong',key+' · '+cols+'×'+count+' · '+placed+' предм.'),grid)
+ }
+ for(const [key,items] of other){
+  const row=el('div',null,'row');row.style.margin='10px 0 20px';
+  for(const n of items.sort((a,b)=>a.y-b.y||a.x-b.x)){
+   const b=itemButton(n,false);b.prepend(el('small',n.slot||n.path));row.append(b)
+  }
+  $('layouts').append(el('strong',key+' · Отдельные слоты и предметы вне сетки · '+items.length),row)
  }
 }
 function render(){
+ hide();
  $('layouts').replaceChildren();
  const player=mode==='player';$('filters').style.display=$('pager').style.display=player?'none':'flex';
  if(player)return effectCards();
@@ -129,7 +223,7 @@ function render(){
  const match=n=>mode==='ui'||(mode==='items'&&n.item)||(mode==='gear'&&n.panel==='Inventory'&&n.slot&&n.slot!=='Рюкзак'&&(n.item||n.kind==='slot'))||(mode==='tabs'&&['tab','subtab','switch','page'].includes(n.kind));
  let rows=all.filter(n=>match(n)&&(!p||n.panel===p)&&(!v||vis(n.isVisible).toLowerCase()===v)&&(!q||JSON.stringify(n).toLowerCase().includes(q)));
  if(mode==='gear')rows=rows.filter(n=>n.item||!rows.some(o=>o.slot===n.slot&&o.item));
- if(mode==='items')layouts(rows);
+ if(mode==='items'||mode==='gear')layouts(rows);
  if(mode==='tabs'){
   rows.sort((a,b)=>a.panel.localeCompare(b.panel)||a.y-b.y||a.x-b.x);
   for(const name of ['Stash','Guild Stash','Purchase']){
@@ -168,6 +262,7 @@ function render(){
  scroll.append(table);const previous=$('content').firstChild?.scrollTop||0;$('content').replaceChildren(scroll);scroll.scrollTop=previous
 }
 function update(data){
+ details={};notes.clear();$('import').textContent='';$('deep').disabled=!data;
  snap=data;$('dump').disabled=!snap;
  $('chips').replaceChildren();$('warn').textContent='';$('flagsInfo').textContent='';
  if(snap){
@@ -194,7 +289,7 @@ async function poll(){
    const r=await fetch('/api/panels',{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json();
    if(!options)init(d.options);
    const time=d.snapshot?.time||String(d.options.enabled);
-   if(!paused&&time!==lastTime){update(d.snapshot);lastTime=time}
+   if(!paused&&!$('card').open&&time!==lastTime){update(d.snapshot);lastTime=time}
   }
  }catch{$('status').textContent='Нет связи с радаром';lastTime=''}
  setTimeout(poll,650)
