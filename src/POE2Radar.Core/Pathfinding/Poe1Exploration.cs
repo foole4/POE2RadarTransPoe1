@@ -43,7 +43,13 @@ public sealed partial class Poe1Exploration : IDisposable
         }
 
         // For moving circles only the newly exposed part of each row needs marking.
-        public int Mark(BitArray bits, int cell, int previous, int[]? fog = null, Action<int>? reveal = null)
+        public int Mark(BitArray bits, int cell, int previous)
+        {
+            int unused = 0;
+            return Mark(bits,cell,previous,null,ref unused);
+        }
+
+        int Mark(BitArray bits, int cell, int previous, int[]? fog, ref int pending)
         {
             var circle = fog == null ? spans : planned;
             int r = circle.Length/2;
@@ -63,8 +69,18 @@ public sealed partial class Poe1Exploration : IDisposable
                 {
                     if (!Reachable[k] || bits[k]) continue;
                     bits[k] = true;
-                    if (fog != null) fog[k >> 5] &= ~(1 << (k & 31));
-                    reveal?.Invoke(k);
+                    // Coverage spans regions. Only a set bit belongs to the active
+                    // region, so consume it and its outstanding count together.
+                    if (fog != null)
+                    {
+                        ref int word = ref fog[k >> 5];
+                        int mask = 1 << (k & 31);
+                        if ((word & mask) != 0)
+                        {
+                            word &= ~mask;
+                            pending--;
+                        }
+                    }
                     added++;
                 }
             }
@@ -207,8 +223,6 @@ public sealed partial class Poe1Exploration : IDisposable
             using var sweep = Sweep(start,token).GetEnumerator();
             int pending = 0;
             bool Local(int k) => (fog[k >> 5] & (1 << (k & 31))) != 0;
-            void Reveal(int k) { if (Local(k)) pending--; }
-            Action<int> reveal = Reveal;
             int spacing = Math.Max(2,radius/4), columns = (W+spacing-1)/spacing;
             var sampled = new int[columns*((H+spacing-1)/spacing)];
             int pass = 0;
@@ -314,7 +328,8 @@ public sealed partial class Poe1Exploration : IDisposable
                         Push(v,(byte)((k^1)+1),cost+step);
                     }
                 }
-                if (end < 0) throw new InvalidOperationException("Unreachable exploration cell");
+                if (end < 0 || end == path[^1])
+                    throw new InvalidOperationException($"No exploration step from {path[^1]}, pending={pending}, remaining={remaining}, pass={pass}");
                 resume = false;
                 leg.Clear();
                 for (int v = end; v != path[^1];)
@@ -329,7 +344,7 @@ public sealed partial class Poe1Exploration : IDisposable
                 for (int i = leg.Count-1; i >= 0 && remaining > 0; i--)
                 {
                     if ((i & 255) == 0) token.ThrowIfCancellationRequested();
-                    int added = Mark(covered,leg[i],path[^1],fog,reveal);
+                    int added = Mark(covered,leg[i],path[^1],fog,ref pending);
                     remaining -= added;
                     path.Add(leg[i]);
                     if (added > 0) useful = path.Count;
@@ -347,6 +362,7 @@ public sealed partial class Poe1Exploration : IDisposable
     readonly List<int> history = [];
     Task<Section>? loading;
     Task<List<int>>? planning;
+    public string? Failure => (loading?.Exception ?? planning?.Exception)?.GetBaseException().Message;
     CancellationTokenSource? cancel;
     List<int>? walk;
     Poe1Goals.Connector? connector;
