@@ -1,7 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using POE2Radar.Core.Game;
-using POE2Radar.Core.Pathfinding;
+using Poe1Goals = POE2Radar.Core.Pathfinding.Poe1Goals;
 using XY = System.Numerics.Vector2;
 
 namespace POE2Radar.Overlay.Web;
