@@ -1,0 +1,648 @@
+{
+  "about": {
+    "game": "PathOfExileSteam.exe · PoE1 x64",
+    "purpose": "Справочник для поиска. Не загружается радаром. Смещения в байтах относительно указанной базы. ptr — чтение 8-байтного указателя, XY — пара float32. Индексы children и компонентов десятичные с нуля.",
+    "sources": [
+      "src/POE2Radar.Core/Game/Poe1Offsets.cs и Poe1Live*.cs @ 2959cdb",
+      "Журналы PoE1 Steam, дампы UI и panels за 18–19.12.2026",
+      "153 отдельных poe1-element/1 за 19.12.2026, один корень UI, клиент 1920×1080"
+    ],
+    "status": {
+      "reader": "Используется кодом. Зависит от версии клиента.",
+      "dynamic": "Найдено в прошлых логах. Проверять заново при смене области или клиента.",
+      "observed": "Совпадение ссылок в снимках одной сессии. Не гарантирует постоянство.",
+      "candidate": "Гипотеза или резервная разметка.",
+      "interop": "Положение поля в описании структуры DLL. База структуры внутри объекта может быть смещена."
+    }
+  },
+  "reader": {
+    "root": {
+      "Module.Game": "0x46421C0",
+      "Game.Current": "0x10",
+      "Current.State": "0x0",
+      "State.Area": "0x218",
+      "State.InGameUi": "0x290",
+      "State.AlternateUi_candidate": "0xBE8",
+      "State.Hover": "0x840",
+      "Area.Info": "0xC0",
+      "Area.Player": "0x980",
+      "Info.Code_UTF16_ptr": "0x0",
+      "Info.Name_UTF16_ptr": "0x8",
+      "chain": "Game = ptr(module + Slot), Current = ptr(Game + 0x10), State = ptr(Current), Area = ptr(State + 0x218), Player = ptr(Area + 0x980)"
+    },
+    "entity": {
+      "Entity.MetadataRecord_ptr": "0x8",
+      "MetadataRecord.Path_ptr": "0x8",
+      "MetadataRecord.PathLength_i32": "0x18",
+      "Entity.ComponentsBegin": "0x10",
+      "Entity.ComponentsEnd": "0x18",
+      "component": "ptr(ptr(entity + 0x10) + 8 * index)",
+      "componentNames": "vector = ptr(ptr(entity + 0x8) + 0x28) + 0x28",
+      "nameRow": {
+        "stride": "0x10",
+        "name_ptr": "0x0",
+        "index_i32": "0x8"
+      },
+      "Component.Owner_ptr": "0x8"
+    },
+    "coordinates": {
+      "component[0].WorldXY": "0x2B8",
+      "component[10].WorldXY": "0x120",
+      "player": "Расстояние двух показаний до 60 мировых единиц. Для карты берётся вторая пара.",
+      "grid": "worldXY * 23 / 250",
+      "otherEntities": "Render ищется по имени. Резервная пара компонента 0 проверяется по центру клетки.",
+      "tileCenter": "(tileXY + 0.5) * 23"
+    },
+    "entityTree": {
+      "header.head_ptr": "0x0",
+      "header.count_i64": "0x8",
+      "sentinel.root_ptr": "0x8",
+      "node.left": "0x0",
+      "node.parent": "0x8",
+      "node.right": "0x10",
+      "node.isNil_u8": "0x19",
+      "node.entityId_u32": "0x20",
+      "node.entity_ptr": "0x28",
+      "validation": "Число узлов равно count, игрок входит в дерево."
+    },
+    "terrain": {
+      "dimensions.width_i64": "0x0",
+      "dimensions.height_i64": "0x8",
+      "dimensions.tilesVector": "0x10",
+      "vector": {
+        "begin": "0x0",
+        "end": "0x8",
+        "capacityEnd": "0x10"
+      },
+      "tile.file_ptr": "0x8",
+      "file.path_ptr": "0x8",
+      "file.pathLength_i32": "0x18",
+      "grid": "23 × 23 клетки на тайл. (widthCells + 1) div 2 байт на строку. Младшие 4 бита для чётной X. Ненулевое значение считается проходимым."
+    },
+    "monsters": {
+      "ObjectMagicProperties.Rarity_i32": "0x144",
+      "rarity": [
+        "Normal",
+        "Magic",
+        "Rare",
+        "Unique"
+      ],
+      "Life.recordSearch": "0x150..0x1D0 шаг 0x8",
+      "record.backlink": "0x8",
+      "nextBacklink": [
+        "0x58",
+        "0x60"
+      ],
+      "record.MaxHp_i32": "0x2C",
+      "record.Hp_i32": "0x30",
+      "validation": "Обе ссылки ведут на Life. 0 ≤ HP ≤ MaxHP и MaxHP > 0."
+    },
+    "loot": {
+      "WorldItem.Item_ptr": "0x28",
+      "WorldItem.fallback": "0x20",
+      "Base.row_ptr": "0x10",
+      "row.name_ptr_default": "0x30",
+      "row.nameSearch": "0x18..0x60 шаг 0x8",
+      "RenderItem.icon_ptr": "0x28",
+      "validation": "Metadata/Items/ и Art/2DItems/ проверяются раздельно. Имя базы не всегда совпадает с надписью."
+    },
+    "labels": {
+      "InGameUi.Ground": "0x728",
+      "Ground.HoveredLabel": "0x500",
+      "Element.ChildrenBegin": "0xC0",
+      "Element.ChildrenEnd": "0xC8",
+      "Element.Parent": "0x1E0",
+      "Element.PositionXY": "0x144",
+      "Element.SizeXY": "0x268",
+      "GroundChildIndex": 6,
+      "layers": [
+        "Normal",
+        "Hovered"
+      ],
+      "scale": "clientHeight / Ground.Size.Y. Эмпирическая формула для наземных подписей, обычные панели требуют проверки родителей.",
+      "referenceHeight": 1600,
+      "ownerSearch": "Ground + 0x180, окно 0x680 байт",
+      "textSearch": "0x100..0x420 шаг 8, длина +0x10, capacity +0x18. Точного единого поля текста нет."
+    }
+  },
+  "dynamic": {
+    "Area.Entities": "0xA58",
+    "Area.TileDimensions": "0xC60",
+    "Area.TileVector_derived": "0xC70",
+    "Area.WalkGridVector": "0xD18",
+    "tileStride_observed": "0x38",
+    "search": "В пределах первых 0x2000 байт области с +0x100 шаг 8. Вектор сетки в пределах dimensions +0x10..+0x180. Шаг тайла вычисляется по длине вектора."
+  },
+  "observed_InGameUi": {
+    "SelfA": {
+      "offset": "0xB8",
+      "samples": 150,
+      "childrenPaths": [
+        "self"
+      ]
+    },
+    "SelfB": {
+      "offset": "0x10C0",
+      "samples": 150,
+      "childrenPaths": [
+        "self"
+      ]
+    },
+    "InventoryAlias": {
+      "offset": "0x578",
+      "samples": 6,
+      "childrenPaths": [
+        "47"
+      ]
+    },
+    "SharedLeftA": {
+      "offset": "0x638",
+      "samples": 53,
+      "childrenPaths": [
+        "51",
+        "49",
+        "45"
+      ]
+    },
+    "SharedLeftB": {
+      "offset": "0x648",
+      "samples": 53,
+      "childrenPaths": [
+        "51",
+        "49",
+        "45"
+      ]
+    },
+    "InventoryRelatedA": {
+      "offset": "0x640",
+      "samples": 6,
+      "childrenPaths": [
+        "47"
+      ]
+    },
+    "InventoryRelatedB": {
+      "offset": "0x650",
+      "samples": 6,
+      "childrenPaths": [
+        "47"
+      ]
+    },
+    "Inventory": {
+      "offset": "0x668",
+      "samples": 6,
+      "childrenPaths": [
+        "47"
+      ]
+    },
+    "Stash": {
+      "offset": "0x670",
+      "samples": 11,
+      "childrenPaths": [
+        "49"
+      ]
+    },
+    "GuildStash": {
+      "offset": "0x678",
+      "samples": 21,
+      "childrenPaths": [
+        "51"
+      ]
+    },
+    "Atlas_MapDevice": {
+      "offset": "0x6A0",
+      "samples": 12,
+      "childrenPaths": [
+        "30"
+      ]
+    },
+    "WorldMap_Waypoint": {
+      "offset": "0x6D8",
+      "samples": 21,
+      "childrenPaths": [
+        "45"
+      ]
+    },
+    "Ground": {
+      "offset": "0x728",
+      "samples": 5,
+      "childrenPaths": [
+        "6"
+      ]
+    },
+    "LargeLayer_unknown": {
+      "offset": "0x758",
+      "samples": 3,
+      "childrenPaths": [
+        "2"
+      ]
+    },
+    "NpcOuter": {
+      "offset": "0x7F0",
+      "samples": 30,
+      "childrenPaths": [
+        "26"
+      ]
+    },
+    "NpcDialog": {
+      "offset": "0x820",
+      "samples": 30,
+      "childrenPaths": [
+        "26/8"
+      ]
+    },
+    "PurchaseWindow": {
+      "offset": "0x840",
+      "samples": 32,
+      "childrenPaths": [
+        "117"
+      ]
+    },
+    "StashTabOptions": {
+      "offset": "0xBA0",
+      "samples": 4,
+      "childrenPaths": [
+        "198"
+      ]
+    },
+    "LeagueInsert_candidate": {
+      "offset": "0xE00",
+      "samples": 5,
+      "childrenPaths": [
+        "36"
+      ]
+    }
+  },
+  "observed_earlier": {
+    "InGameUi.Rewards": "0x830",
+    "InGameUi.SkillBar": "0x4C0",
+    "GuildCell.item_ptr": "0x450",
+    "basis": "Rewards и SkillBar из panels. Для GuildCell 35 совпадений с предметами GuildInventories в трёх прошлых снимках. Новые element не экспортируют предметы."
+  },
+  "candidate": {
+    "visibleLabel": {
+      "groupStride": "0x48",
+      "rowStride": "0x20",
+      "element": "0x0",
+      "entityId": "0x1C"
+    },
+    "legacyUi": {
+      "status": "Резервные варианты, отдельно от рабочей геометрии Ground",
+      "rootCandidates": [
+        "0x8F0",
+        "0x7E8",
+        "0x900",
+        "0x918",
+        "0x520",
+        "0x308"
+      ],
+      "textCandidates": [
+        "0x2F8",
+        "0x358",
+        "0x308",
+        "0x388"
+      ],
+      "visibleMask": "0x800",
+      "scrollMask": "0x400",
+      "A": {
+        "self": "0x8",
+        "parent": "0xB8",
+        "pos": "0x100",
+        "modifier": "0x108",
+        "scale": "0x118",
+        "flags": "0x168",
+        "scaleMode": "0x172",
+        "size": "0x270"
+      },
+      "B": {
+        "self": "0x28",
+        "parent": [
+          "0x140",
+          "0x148"
+        ],
+        "pos": "0xC0",
+        "modifier": "0xA8",
+        "scale": "0xD8",
+        "flags": "parent offset + 8",
+        "scaleMode": "0xB0",
+        "size": "parent offset + 0x50"
+      }
+    }
+  },
+  "interpretation": [
+    "InGameUi + 0x840 ведёт на окно покупки. State + 0x840 относится к наведению. Разные базы.",
+    "0x638 и 0x648 совпадают с разными открытыми панелями. 0x640 и 0x650 совпали с инвентарём только в этой выборке.",
+    "0xB8 и 0x10C0 у InGameUi указывают на сам корень. Не использовать как смещения дочерних окон.",
+    "Ссылки из links показывают только совпадения с цепочкой цели. Отсутствие ссылки в кадре не доказывает, что указатель нулевой."
+  ],
+  "childrenGuide": {
+    "units": "Индексы от корня InGameUi через /, наблюдения для этой сессии. Порядок кнопок меняется.",
+    "Stash": "49/2/0/0/1",
+    "Guild": "51/2/0/0/1",
+    "relativeToStashOrGuild": {
+      "top": "0",
+      "menu": "4",
+      "dropdown": "4/2",
+      "content": "1/{slot}/0",
+      "nestedButtons": "1/{slot}/0/1/0",
+      "Gem": "1/{slot}/0/0/{0..3}",
+      "Currency": "1/{slot}/0/0/0/{0..2}"
+    },
+    "NPC": "26/8/1",
+    "NPCContinue": "26/8/1/2/0/2/2/0",
+    "PurchasePages": "117/8/0",
+    "PurchaseGrid": "117/8/1/{page}/0",
+    "AtlasNodes": "30/0",
+    "Activate": "30/7/0/3",
+    "WorldSections": "45/2/0/0",
+    "ActGroups": "45/2/0/1/{part}/0/1/0",
+    "WaypointCandidates": "45/2/0/1/0/0/1/1/0/0/2",
+    "Insert": "36/3",
+    "ItemAreaCandidate": "36/4/1"
+  },
+  "notResolved": [
+    "Фиксированные адреса ServerData, Buffs и Actor от объектов клиента",
+    "Идентификаторы вкладок гильдии и соответствие всех вкладок серверным контейнерам",
+    "Идентификаторы товаров, цены, карта назначения Waypoint, названия узлов Atlas и точные действия кнопок без текста",
+    "Масштаб и видимость произвольной панели по сырой памяти"
+  ],
+  "interop_notes": "Из layoutHints в прежних panels. Разметка Marshal.OffsetOf. Не складывать с адресом сущности без проверки начала структуры. EndMarker — граница, не поле данных.",
+  "interop": {
+    "ActorComponentOffsets": {
+      "AnimationControllerPtr": "0x0",
+      "ActionPtr": "0x8",
+      "DetachedActions": "0x10",
+      "ActCollectionWrapper": "0x28",
+      "ActionType": "0x30",
+      "LastPerformedActionId": "0x32",
+      "AnimationId": "0x34",
+      "ActorSkillsArray": "0x38",
+      "ActorSkillsCooldownArray": "0x50",
+      "ActorVaalSkills": "0x68",
+      "DeployedObjectArray": "0x80",
+      "EndMarker": "0x98"
+    },
+    "ActorSkillCooldownOffsets": {
+      "SkillSubId": "0x0",
+      "Cooldowns": "0x4",
+      "MaxUses": "0x1C",
+      "SkillId": "0x20",
+      "EndMarker": "0x28"
+    },
+    "ActorSkillOffsets": {
+      "SkillUseStage": "0x0",
+      "CastType": "0x1",
+      "SubData": "0x8",
+      "EndMarker": "0x40"
+    },
+    "InventoryOffsets": {
+      "ItemHoverState": "0x0",
+      "HoverItem": "0x8",
+      "FakePos": "0x10",
+      "RealPos": "0x18",
+      "CursorInInventory": "0x20",
+      "ItemCount": "0x28",
+      "Highlights": "0x30",
+      "ServerInventoryId": "0x48",
+      "InventorySize": "0x4C",
+      "CursorPtr": "0x58",
+      "EndMarker": "0x60"
+    },
+    "NormalInventoryItemOffsets": {
+      "Item": "0x0",
+      "Width": "0x8",
+      "Height": "0xC",
+      "EndMarker": "0x10"
+    },
+    "ServerDataOffsets": {
+      "MasterAreas": "0x0",
+      "IngameDataPtr": "0x8",
+      "InstanceId": "0x10",
+      "PlayerRelatedData": "0x18",
+      "AtlasTreeContainerPtrs": "0x20",
+      "ActiveAtlasTreeContainerIndex": "0x23",
+      "NetworkState": "0x24",
+      "League": "0x25",
+      "TimeInGame": "0x48",
+      "TimeInGame2": "0x4C",
+      "Latency": "0x50",
+      "PlayerStashTabs": "0x54",
+      "GuildStashTabs": "0x6C",
+      "EaterOfWorldsCounter": "0x84",
+      "SearingExarchCounter": "0x85",
+      "Gold": "0x88",
+      "PartyLeaderName": "0x8C",
+      "PartyStatusType": "0xAC",
+      "PartyAllocationType": "0xAD",
+      "PartyDownscaleDisabled": "0xAE",
+      "CurrentParty": "0xAF",
+      "KnownPlayers": "0xC8",
+      "GuildName": "0xD0",
+      "SkillBarIds": "0xD8",
+      "WorldMousePosition": "0xF4",
+      "QuestFlagsPtr": "0x100",
+      "NearestPlayers": "0x108",
+      "MinimapIcons": "0x120",
+      "EntityEffects": "0x138",
+      "PlayerInventories": "0x150",
+      "NPCInventories": "0x168",
+      "GuildInventories": "0x180",
+      "TradeChatChannel": "0x198",
+      "GlobalChatChannel": "0x19A",
+      "InstanceType": "0x19C",
+      "LastActionId": "0x19E",
+      "CompletedMapsCount": "0x1A0",
+      "MechanicHandlers": "0x1A4",
+      "MavenWitnessedAreas": "0x1BC",
+      "CompletedAreas": "0x1EC",
+      "BonusCompletedAreas": "0x21C",
+      "InfluencedRegions": "0x24C",
+      "PlacedCurrencyOrders": "0x264",
+      "ActiveBetrayalMembers": "0x280",
+      "BetrayalMemberRelationships": "0x368",
+      "DialogDepth": "0x380",
+      "MonsterLevel": "0x384",
+      "MonstersRemaining": "0x385",
+      "CurrentDelveFlares": "0x386",
+      "CurrentDelveDynamite": "0x388",
+      "CurrentAzuriteAmount": "0x38C",
+      "CurrentSulphiteAmount": "0x390",
+      "CurrentWildWisps": "0x392",
+      "CurrentVividWisps": "0x394",
+      "CurrentPrimalWisps": "0x396",
+      "BlightLanes": "0x398",
+      "DeliriumRewards": "0x3B0",
+      "Artifacts": "0x3C8",
+      "EndMarker": "0x3F0"
+    },
+    "ServerInventoryOffsets": {
+      "InventType": "0x0",
+      "InventSlot": "0x1",
+      "IsRequested": "0x2",
+      "Columns": "0x4",
+      "Rows": "0x8",
+      "InventoryItems": "0xC",
+      "InventorySlotItemsPtr": "0x28",
+      "ItemCount": "0x30",
+      "ServerRequestCounter": "0x38",
+      "Hash": "0x40",
+      "EndMarker": "0x48"
+    },
+    "ServerStashTabOffsets": {
+      "Name": "0x0",
+      "Color": "0x20",
+      "InitiateFlags": "0x24",
+      "MemberFlags": "0x25",
+      "OfficerFlags": "0x26",
+      "TabType": "0x28",
+      "DisplayIndex": "0x2C",
+      "Flags": "0x2E",
+      "Affinity": "0x30",
+      "EndMarker": "0x38"
+    },
+    "SkillGemOffsets": {
+      "Head": "0x0",
+      "AdvanceInformation": "0x10",
+      "TotalExpGained": "0x18",
+      "Level": "0x1C",
+      "ExperiencePrevLevel": "0x20",
+      "ExperienceMaxLevel": "0x24",
+      "QualityType": "0x28",
+      "SupportGemIndex": "0x2C",
+      "EndMarker": "0x30"
+    },
+    "SocketsComponentOffsets": {
+      "Sockets": "0x0",
+      "SocketedGems": "0x18",
+      "LinkSizes": "0x48",
+      "EndMarker": "0x60"
+    },
+    "StashElementOffsets": {
+      "StashTitlePanelPtr": "0x0",
+      "ExitButtonPtr": "0x8",
+      "StashTabContainerPtr1": "0x10",
+      "EndMarker": "0x18"
+    },
+    "StashTabContainerOffsets": {
+      "TabSwitchBarPtr": "0x0",
+      "ViewAllStashesButtonPtr": "0x8",
+      "PinStashTabListButtonPtr": "0x10",
+      "Stashes": "0x18",
+      "VisibleStashIndex": "0x30",
+      "EndMarker": "0x38"
+    }
+  },
+  "observedClickPaths": {
+    "notes": "Полные уникальные пути целей по 150 текущим цепочкам. Значение — число снимков. Три случая только beforeClick исключены.",
+    "counts": {
+      "51/2/0/0/1/4": 1,
+      "51/2/0/0/1/4/2/0/0/1": 1,
+      "51/2/0/0/1/1/0/0/1/0/4/0/1": 3,
+      "51/2/0/0/1/1/0/0/1/0/0/0/1": 1,
+      "51/2/0/0/1/1/0/0/1/0/1/0/1": 1,
+      "51/2/0/0/1/4/2/3/0/1": 1,
+      "51/2/0/0/1/1/3/0/1/0/4": 1,
+      "51/2/0/0/1/1/3/0/1/0/10/0/1": 1,
+      "51/2/0/0/1/1/3/0/1/0/10": 1,
+      "51/2/0/0/1/4/2/4/0/1": 1,
+      "51/2/0/0/1/1/4/0/0/0": 1,
+      "51/2/0/0/1/1/4/0/0/1": 1,
+      "51/2/0/0/1/1/4/0/0/2": 1,
+      "51/2/0/0/1/1/4/0/0/3": 1,
+      "51/2/0/0/1/4/2/2/0/1": 1,
+      "51/2/0/0/1/1/2/0/1": 1,
+      "51/2/0/0/1/1/2/0/0/0/1/0": 1,
+      "51/2/0/0/1/1/2/0/0/0/1": 1,
+      "51/2/0/0/1/1/2/0/0/0/2": 1,
+      "198": 4,
+      "49/2/0/0/1/0/10": 3,
+      "49/2/0/0/1/0/10/0/1": 1,
+      "49/2/0/0/1/1/3/0/0/0": 1,
+      "49/2/0/0/1/1/3/0/0/1": 1,
+      "49/2/0/0/1/1/3/0/0/2": 1,
+      "49/2/0/0/1/1/3/0/0/3": 1,
+      "49/2/0/0/1/1/9/0/1/0/2": 1,
+      "49/2/0/0/1/1/4/0/0/0/1": 1,
+      "49/2/0/0/1/1/4/0/0/0/2": 1,
+      "26/8/1/0": 2,
+      "26/8/1/1/2/2/0": 3,
+      "26/8/1/1/2/1/0": 6,
+      "26/8/1/0/2/2/2/0": 1,
+      "26/8/1/0/2/2/1/0": 1,
+      "26/8/1/0/2/2/0/0": 2,
+      "26/8/1/1/2/4/0": 2,
+      "26/8/1": 4,
+      "26/8/1/2/0/2": 1,
+      "26/8/1/2/0/2/2/0": 3,
+      "26/8/1/2/0": 1,
+      "26/8/1/0/2/1/0/0": 1,
+      "26/8/1/0/0/1/2/0": 1,
+      "26/8/1/0/0/1/1/0": 1,
+      "26/8/1/0/0/1/0/0": 1,
+      "117": 1,
+      "117/8/0/8": 1,
+      "117/8/0/0": 3,
+      "117/8/0/1": 3,
+      "117/8/0/2": 3,
+      "117/8/0/3": 2,
+      "117/8/0/4": 3,
+      "117/8/0/5": 1,
+      "117/8/0/6": 1,
+      "117/8/1/0/0": 3,
+      "117/8/1/0/0/18": 2,
+      "117/8/1/0/0/17": 1,
+      "117/8/1/2/0/7": 1,
+      "117/8/1/2/0/27": 1,
+      "117/8/1/2/0": 1,
+      "117/4/1/0": 2,
+      "117/8/1/0/0/5": 1,
+      "117/8/1/2/0/10": 1,
+      "117/8/1/0/0/18/0": 1,
+      "47/3/26/1/0": 1,
+      "47/3/29/1/0": 4,
+      "30/0/105": 1,
+      "30/0/39": 1,
+      "30/0/154": 1,
+      "30/0/89": 1,
+      "30/0/87": 1,
+      "30/0/36": 1,
+      "30/0/73": 1,
+      "30/0/142": 1,
+      "30/0/141": 1,
+      "30/0/100": 1,
+      "45/2/0/1/0/0/1/1/0/0/2/0": 1,
+      "45/2/0/1/0/0/1/1/0/0/2/13": 1,
+      "45/2/0/1/0/0/1/1/0/0/2/10": 1,
+      "45/2/0/1/0/0/1/1/0/0/2/8": 1,
+      "45/2/0/1/0/0/1/1/0/0/2/7": 1,
+      "45/2/0/1/0/0/1/1/0/0/2/6": 1,
+      "45/2/0/1/0/0/1/1/0/0/2/4": 1,
+      "45/2/0/1/0/0/1/1/0/0/2/5": 1,
+      "45": 1,
+      "45/2/0/0/3": 1,
+      "45/2/0/0/1": 1,
+      "45/2/0/0/0": 1,
+      "45/2/0/1/0/0/1/0/5": 1,
+      "45/2/0/1/0/0/1/0/0": 1,
+      "45/2/0/1/0/0/1/0/2": 1,
+      "45/2/0/1/0/0/1/0/3": 1,
+      "45/2/0/1/1/0/1/0/5": 1,
+      "45/2/0/1/1/0/1/0/0": 1,
+      "45/2/0/1/1/0/1/0/1": 1,
+      "45/2/0/1/1/0/1/0/2": 1,
+      "45/2/0/1/1/0/1/0/3": 1,
+      "47/3/43/18": 1,
+      "30/7/0/3/1": 1,
+      "30/7/0/3": 1,
+      "2": 3,
+      "6/0/4/1/0": 1,
+      "6/0/4/0/0": 1,
+      "6/0/4/1/3": 1,
+      "36": 1,
+      "36/3/1": 1,
+      "36/2": 1,
+      "36/4/1": 1,
+      "36/3": 1,
+      "6/1/0/2": 2
+    }
+  }
+}
