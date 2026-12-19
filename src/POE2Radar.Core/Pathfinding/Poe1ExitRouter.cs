@@ -7,7 +7,7 @@ public sealed record ExitRoute(int Exits, string Status, float Distance, PathCel
 
 /// <summary>
 /// Reverse multi-source Dijkstra. Once a cell is settled its next step leads to the
-/// closest reachable exit. Advancing the player does not invalidate the search.
+/// lowest-cost reachable exit. Advancing the player does not invalidate the search.
 /// </summary>
 public sealed class Poe1ExitRouter
 {
@@ -21,6 +21,9 @@ public sealed class Poe1ExitRouter
     byte[] next = [];
     uint generation;
     ExitRoute? cached;
+    int clearance = -1;
+    Poe1Clearance? walls;
+    float[] weights = [];
     int lastStart = -1;
 
     public static bool IsExit(string path)
@@ -30,11 +33,12 @@ public sealed class Poe1ExitRouter
             && !path.Contains("Waypoint", ic) && !path.Contains("Portal", ic);
     }
 
-    public ExitRoute Update(Poe1Live.Frame frame, int budget = 16000)
+    public ExitRoute Update(Poe1Live.Frame frame, int budget = 16000, int wallClearance = 0)
     {
         if (generation != frame.Generation || map != frame.Map)
         {
             generation = frame.Generation;
+            clearance = -1;
             map = frame.Map;
             exits.Clear();
             frontier.Clear();
@@ -53,8 +57,11 @@ public sealed class Poe1ExitRouter
             if (cell >= 0) added |= exits.Add(cell);
         }
         if (exits.Count == 0) return new(0, "searching", 0, []);
-        if (added)
+        if (added || clearance != wallClearance)
         {
+            clearance = wallClearance;
+            walls = clearance > 0 ? Poe1Clearance.For(map) : null;
+            weights = walls == null ? [] : Poe1Clearance.Weights(clearance);
             cached = null;
             frontier.Clear();
             if (next.Length == 0)
@@ -95,7 +102,7 @@ public sealed class Poe1ExitRouter
                 int v = ny*w+nx;
                 if (map.Walkable[v] == 0 || next[v] >= 128) continue;
                 if (i >= 4 && (map.Walkable[u+dx] == 0 || map.Walkable[u+dy*w] == 0)) continue;
-                float score = distance + (i < 4 ? 1f : 1.41421356f);
+                float score = distance + (i < 4 ? 1f : 1.41421356f)*(walls?.Cost(v,weights) ?? 1f);
                 if (next[v] != 0 && score >= costs[v]) continue;
                 costs[v] = score;
                 next[v] = (byte)((i ^ 1) + 1);
@@ -107,18 +114,20 @@ public sealed class Poe1ExitRouter
 
         // Retain every turn; shortcuts across corners would cross blocked cells.
         var points = new List<PathCell>();
+        float length = 0;
         int previous = -1;
         for (int u = start; ;)
         {
             int direction = (next[u] & 127) - 1;
             if (direction != previous) points.Add(new(u % w, u / w));
             if (direction == 8) break;
+            length += direction < 4 ? 1 : 1.41421356f;
             previous = direction;
             u += Steps[direction].X + Steps[direction].Y * w;
         }
         lastStart = start;
         return cached = new(exits.Count, points.Count == 1 ? "arrived" : "ready",
-            costs[start], points.ToArray());
+            length, points.ToArray());
     }
 
     void Seed(int cell)

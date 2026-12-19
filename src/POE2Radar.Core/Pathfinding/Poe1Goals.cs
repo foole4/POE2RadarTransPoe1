@@ -4,7 +4,7 @@ using XY = System.Numerics.Vector2;
 namespace POE2Radar.Core.Pathfinding;
 
 public sealed record GoalRule(string Zone, bool Tile, string Pattern, string Label, bool Exact = true,
-    bool FileNameOnly = false, string Kind = "custom")
+    bool FileNameOnly = false, string Kind = "custom", bool Room = false)
 {
     public bool Matches(string path)
     {
@@ -19,11 +19,16 @@ public sealed record GoalRoute(string Label, string Kind, string Source, int X, 
 /// <summary>Resolve rules against this instance. Persist only paths and area codes, never coordinates.</summary>
 public sealed partial class Poe1Goals
 {
-    readonly record struct Target(PathCell Cell, string Label, string Kind, string Source, string Path);
+    readonly record struct Target(PathCell Cell, string Label, string Kind, string Source, string Path, int HalfX = 0, int HalfY = 0)
+    {
+        public bool AreaGoal => Source is "tile" or "room";
+        public (PathCell, bool, int, int) Key => (Cell, AreaGoal, HalfX, HalfY);
+    }
+    int clearance;
     readonly List<Target> staticTargets = [];
-    (IReadOnlyList<Poe1Live.Dot> Tiles, IReadOnlyList<GoalRule> Rules, bool Exits, bool Bosses, bool ArenaHints, string Zone)? tileKey;
+    (IReadOnlyList<Poe1Live.Dot> Tiles, IReadOnlyList<Poe1Live.RoomHint> Rooms, IReadOnlyList<GoalRule> Rules, bool Exits, bool Bosses, bool ArenaHints, string Zone)? tileKey;
     readonly Dictionary<PathCell, Poe1Live.Dot> knownExits = [];
-    readonly Dictionary<(PathCell Cell, bool Tile), Field> fields = [];
+    readonly Dictionary<(PathCell, bool, int, int), Field> fields = [];
     public Poe1Live.Dot[] Exits => knownExits.Values.ToArray();
     uint generation;
     Poe2Live.TerrainData? terrain;
@@ -96,7 +101,7 @@ public sealed partial class Poe1Goals
     }
 
     public IReadOnlyList<GoalRoute> Update(Poe1Live.Frame frame, bool allExits, bool bosses,
-        IReadOnlyList<GoalRule> rules, int budget = 90000, bool arenaHints = false)
+        IReadOnlyList<GoalRule> rules, int budget = 90000, bool arenaHints = false, int wallClearance = 0)
     {
         if (generation != frame.Generation || terrain != frame.Map)
         {
@@ -109,6 +114,11 @@ public sealed partial class Poe1Goals
             tileKey = null;
         }
         if (terrain == null) return [];
+        if (clearance != wallClearance)
+        {
+            clearance = wallClearance;
+            fields.Clear();
+        }
         int w = terrain.Width, h = terrain.Height;
         bool Inside(XY p) => p.X >= 0 && p.Y >= 0 && p.X < w && p.Y < h;
         static PathCell Cell(XY p) => new((int)p.X, (int)p.Y);
@@ -121,7 +131,7 @@ public sealed partial class Poe1Goals
         void Consider(Poe1Live.Dot dot, bool tile)
         {
             if (dot.Hp == 0 || dot.Grid is not { } p || !Inside(p)) return;
-            var rule = active.FirstOrDefault(r => r.Tile == tile && r.Matches(dot.Path));
+            var rule = active.FirstOrDefault(r => !r.Room && r.Tile == tile && r.Matches(dot.Path));
             string? kind = rule?.Kind ?? Guess(dot.Path, tile);
             if (kind == null || kind == "exit" && !allExits || kind == "boss" && !bosses) return;
             var cell = Cell(p);
@@ -131,12 +141,22 @@ public sealed partial class Poe1Goals
         foreach (var dot in knownExits.Values) Consider(dot, false);
         foreach (var dot in frame.Objects)
             if (!Poe1ExitRouter.IsExit(dot.Path)) Consider(dot, false);
-        var key = (frame.Tiles, rules, allExits, bosses, arenaHints, frame.Code);
+        var key = (frame.Tiles, frame.Rooms, rules, allExits, bosses, arenaHints, frame.Code);
         if (tileKey != key)
         {
             tileKey = key;
             staticTargets.Clear();
             entranceSide = null;
+            foreach (var room in frame.Rooms.DistinctBy(r => (r.Name,r.MinX,r.MinY,r.MaxX,r.MaxY)))
+            {
+                var rule = active.FirstOrDefault(r => r.Room && r.Matches(room.Name));
+                if (rule == null || rule.Kind == "boss" && !bosses) continue;
+                int x2 = (room.MinX+room.MaxX)*23, y2 = (room.MinY+room.MaxY)*23;
+                if ((uint)(x2/2) >= w || (uint)(y2/2) >= h) continue;
+                // A whole-coordinate centre falls between two cell centres.
+                staticTargets.Add(new(new(x2/2,y2/2),rule.Label,rule.Kind,"room",room.Name,
+                    1-x2%2,1-y2%2));
+            }
             foreach (var tile in frame.Tiles) Consider(tile, true);
             if (bosses && arenaHints && !staticTargets.Any(t => t.Kind == "boss"))
             {
@@ -175,16 +195,16 @@ public sealed partial class Poe1Goals
         foreach (var old in colors.Keys.Where(c => !activeCells.Contains(c)).ToArray()) colors.Remove(old);
         foreach (var cell in chosen.Select(t => t.Cell))
             if (!colors.ContainsKey(cell)) colors[cell] = Palette.First(c => !colors.ContainsValue(c));
-        var keys = chosen.Select(t => (t.Cell, t.Source == "tile")).ToHashSet();
+        var keys = chosen.Select(t => t.Key).ToHashSet();
         foreach (var old in fields.Keys.Where(k => !keys.Contains(k)).ToArray()) fields.Remove(old);
         var result = new List<GoalRoute>();
         if (!Inside(frame.Grid)) return result;
         int remaining = chosen.Length;
         foreach (var t in chosen)
         {
-            bool tile = t.Source == "tile";
-            if (!fields.TryGetValue((t.Cell, tile), out var field))
-                fields[(t.Cell, tile)] = field = new Field(terrain, t.Cell, tile);
+            bool tile = t.AreaGoal;
+            if (!fields.TryGetValue(t.Key, out var field))
+                fields[t.Key] = field = new Field(terrain, t, clearance);
             int slice = budget / remaining--;
             int used = field.Trace(Cell(frame.Grid), slice, out var points, out var distance, out var state);
             budget -= used;
@@ -215,7 +235,7 @@ public sealed partial class Poe1Goals
         return result;
     }
 
-    // One incremental reverse breadth-first search per goal. Store one direction byte per
+    // One incremental reverse search per goal. Store one direction byte per
     // visited cell in lazily allocated pages, not a full cost array for every destination.
     sealed class Field
     {
@@ -223,6 +243,12 @@ public sealed partial class Poe1Goals
             [(1,0), (-1,0), (0,1), (0,-1), (1,1), (-1,-1), (1,-1), (-1,1)];
         readonly TerrainCellReader grid;
         readonly Queue<int> frontier = new();
+        readonly PriorityQueue<(int Cell, byte Direction),float> weighted = new();
+        readonly Dictionary<int,float> pending = [];
+        readonly Poe1Clearance? walls;
+        readonly float[] weights = [];
+        readonly int halfX, halfY;
+        bool Empty => frontier.Count == 0 && weighted.Count == 0;
         readonly byte[][] pages;
         readonly int w;
         const int End = 9;
@@ -235,19 +261,35 @@ public sealed partial class Poe1Goals
         // away, every closer component has been exhausted without reaching us.
         public bool BeyondClosest(PathCell end)
         {
-            long dx = end.X - target.X, dy = end.Y - target.Y;
+            long dx = 2L*(end.X-target.X)+halfX, dy = 2L*(end.Y-target.Y)+halfY;
             return dx*dx + dy*dy > closestSquared;
         }
 
         byte Get(int i) => pages[i >> 12]?[i & 4095] ?? 0;
-        void Visit(int i, byte direction)
+        void Visit(int i, byte direction, float cost = 0)
         {
+            if (walls != null)
+            {
+                if (pending.TryGetValue(i,out float old) && old <= cost) return;
+                pending[i] = cost;
+                weighted.Enqueue((i,direction),cost);
+                return;
+            }
             (pages[i >> 12] ??= new byte[4096])[i & 4095] = direction;
             frontier.Enqueue(i);
         }
 
-        public Field(Poe2Live.TerrainData map, PathCell target, bool tile)
+        public Field(Poe2Live.TerrainData map, Target goal, int radius)
         {
+            var target = goal.Cell;
+            bool tile = goal.AreaGoal;
+            halfX = goal.HalfX;
+            halfY = goal.HalfY;
+            if (radius > 0)
+            {
+                walls = Poe1Clearance.For(map);
+                weights = Poe1Clearance.Weights(radius);
+            }
             grid = new(map);
             w = map.Width;
             this.target = target;
@@ -262,7 +304,7 @@ public sealed partial class Poe1Goals
         void Offer(int x, int y)
         {
             if ((uint)x >= (uint)w || (uint)y >= (uint)grid.Height) return;
-            long dx = x - target.X, dy = y - target.Y;
+            long dx = 2L*(x-target.X)+halfX, dy = 2L*(y-target.Y)+halfY;
             approaches.Enqueue(y*w+x, dx*dx + dy*dy);
         }
 
@@ -301,15 +343,27 @@ public sealed partial class Poe1Goals
             int start = from.Y*w + from.X;
             while (Get(start) == 0 && used < budget)
             {
-                if (frontier.Count == 0)
+                if (Empty)
                 {
                     if (approaches.Count == 0) break;
                     NextApproach();
                     used++;
                     continue;
                 }
-                int u = frontier.Dequeue();
                 used++;
+                int u;
+                float cost = 0;
+                if (walls == null) u = frontier.Dequeue();
+                else
+                {
+                    // Only finalised directions are traceable. Pending costs live
+                    // just on the search boundary, not in a full grid per goal.
+                    weighted.TryDequeue(out var step, out cost);
+                    u = step.Cell;
+                    if (Get(u) != 0) continue;
+                    pending.Remove(u);
+                    (pages[u >> 12] ??= new byte[4096])[u & 4095] = step.Direction;
+                }
                 int x = u % w, y = u / w;
                 for (int i = 0; i < Steps.Length; i++)
                 {
@@ -317,12 +371,13 @@ public sealed partial class Poe1Goals
                     int v = u + dx + dy*w;
                     if (grid.Read(x+dx, y+dy) == 0 || Get(v) != 0) continue;
                     if (i >= 4 && (grid.Read(x+dx, y) == 0 || grid.Read(x, y+dy) == 0)) continue;
-                    Visit(v, (byte)((i ^ 1) + 1));
+                    float score = walls == null ? 0 : cost + (i < 4 ? 1 : 1.41421356f)*walls.Cost(v,weights);
+                    Visit(v, (byte)((i ^ 1) + 1),score);
                 }
             }
             if (Get(start) == 0)
             {
-                status = frontier.Count == 0 && approaches.Count == 0 ? "unreachable" : "planning";
+                status = Empty && approaches.Count == 0 ? "unreachable" : "planning";
                 return used;
             }
             var turns = new List<PathCell>();

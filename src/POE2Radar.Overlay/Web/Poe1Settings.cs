@@ -51,6 +51,7 @@ public sealed record Poe1Settings
     public float Scale { get; init; } = 1;
     public int OffsetX { get; init; }
     public int OffsetY { get; init; } = -20;
+    public int WallClearance { get; init; }
     public float PanelScale { get; init; } = 2;
     public float Opacity { get; init; } = .6f;
     public Dictionary<string, Poe1Style> Styles { get; init; } = new()
@@ -88,6 +89,7 @@ public sealed record Poe1Settings
 
     public bool Valid() => Panels?.Valid() == true && Plugins?.Valid() == true && Monsters is {Count:6} &&
         new Poe1Settings().Monsters.Keys.All(k => Monsters.TryGetValue(k,out var m) && StyleValid(m,14)) &&
+        WallClearance is >= 0 and <= POE2Radar.Core.Pathfinding.Poe1Clearance.Limit &&
         Scale is >= .1f and <= 5 && PanelScale is >= .5f and <= 6 &&
         OffsetX is >= -1500 and <= 1500 && OffsetY is >= -1500 and <= 1500 &&
         Opacity is >= 0 and <= 1 && Styles is { Count: 6 } &&

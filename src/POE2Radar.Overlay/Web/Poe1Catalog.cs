@@ -22,14 +22,14 @@ public sealed record Poe1Catalog(int Version, LandmarkEntry[] Global, Dictionary
             var seen = new HashSet<(string, string, string)>();
             foreach (var e in entries)
             {
-                if (e is not { Source: "tile" or "object", Match: "name" or "contains" or "exact",
+                if (e is not { Source: "tile" or "object" or "room", Match: "name" or "contains" or "exact",
                     Kind: "boss" or "custom", Label.Length: >= 1 and <= 48, Pattern.Length: >= 2 and <= 256 }
                     || string.IsNullOrWhiteSpace(e.Label) || e.Label.Any(char.IsControl)
                     || string.IsNullOrWhiteSpace(e.Pattern) || e.Pattern.Any(char.IsControl)
                     || e.Match == "name" && e.Pattern.IndexOfAny(['/', '\\']) >= 0
                     || !seen.Add((e.Source, e.Match, e.Pattern.ToUpperInvariant())))
                     throw new JsonException("Invalid or duplicate landmark");
-                result.Add(new(zone, e.Source == "tile", e.Pattern, e.Label, e.Match == "exact", e.Match == "name", e.Kind));
+                result.Add(new(zone, e.Source == "tile", e.Pattern, e.Label, e.Match == "exact", e.Match == "name", e.Kind, e.Source == "room"));
             }
         }
         Add("*", Global);
@@ -93,7 +93,7 @@ internal sealed class Poe1CatalogStore
             if (old.RootElement.TryGetProperty("goals", out var goals))
             {
                 var legacy = goals.Deserialize<GoalRule[]>(JsonSerializerOptions.Web) ?? [];
-                static LandmarkEntry ConvertRule(GoalRule r) => new(r.Tile ? "tile" : "object",
+                static LandmarkEntry ConvertRule(GoalRule r) => new(r.Room ? "room" : r.Tile ? "tile" : "object",
                     r.Exact ? "exact" : "contains", r.Pattern, r.Label);
                 var global = legacy.Where(r => r.Zone == "*").Select(ConvertRule).ToArray();
                 foreach (var group in legacy.Where(r => r.Zone != "*").GroupBy(r => r.Zone))

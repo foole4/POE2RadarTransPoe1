@@ -130,9 +130,9 @@ internal static class Poe1Radar
                     if (frame != null)
                         frame = frame with
                         {
-                            Route = settings.ExitRoute && !settings.AllExits ? router.Update(frame) : null,
+                            Route = settings.ExitRoute && !settings.AllExits ? router.Update(frame, wallClearance: settings.WallClearance) : null,
                             Routes = goals.Update(frame, settings.ExitRoute && settings.AllExits,
-                                settings.Bosses, site.Goals, arenaHints: settings.ArenaHints),
+                                settings.Bosses, site.Goals, arenaHints: settings.ArenaHints, wallClearance: settings.WallClearance),
                             KnownExits = goals.Exits
                         };
                     bool tracked = active && window.TrackGameWindow(hwnd);

@@ -113,12 +113,13 @@ header a{color:var(--gold)}header{flex-wrap:wrap}
 <label>Сетка <select id="stepGrid"><option value="0">Выкл.</option><option value="10">10 × 10</option><option value="1">1 × 1</option></select></label>
 <label><input type="checkbox" id="showRooms"> Комнаты .arm</label>
 <label><input type="checkbox" id="showParts"> Все тайлы</label>
-<label title="Скрыть пути, если ближайшая к тайлу проходимая клетка недоступна с этого участка"><input type="checkbox" data-key="localRoutesOnly"> Только свой участок</label>
+<label title="Скрыть пути, если ближайшая к тайлу или комнате проходимая клетка недоступна с этого участка"><input type="checkbox" data-key="localRoutesOnly"> Только свой участок</label>
 <select id="routeFocus" aria-label="Показать маршрут на сайте"><option value="">Все маршруты</option></select>
 <small id="gridHint"></small><button id="fullMap">На весь экран</button></div>
 <div class="view"><canvas id="map" aria-label="Карта проходимости и метки объектов"></canvas><div id="empty"></div>
 <form id="pick" hidden>
 <div class="row"><small id="pickInfo"></small><button type="button" id="pickClose" aria-label="Закрыть">×</button></div>
+<select id="pickCandidate" style="width:100%" aria-label="Что добавить в цели"></select>
 <code id="pickPath"></code>
 <div id="pickFields">
 <input id="pickName" required maxlength="48" aria-label="Название цели">
@@ -149,6 +150,7 @@ header a{color:var(--gold)}header{flex-wrap:wrap}
 <label class="toggle"><input type="checkbox" data-key="tab">Показывать поверх карты по Tab</label>
 <label class="toggle"><input type="checkbox" data-key="terrain">Показать проходимость</label>
 <div id="ranges"></div>
+<div class="hint">При отступе 0 маршрут может идти вплотную к стене. В узких проходах маршрут стремится к середине. Для подхода к цели отступ может уменьшиться.</div>
 <div class="hint">Начните с закрытой карты. В игре <kbd>Tab</kbd> переключает карту, <kbd>F8</kbd> переключает только оверлей. После изменения масштаба или сдвига карты подстройте значения вручную.</div>
 </div>
 <div class="row save"><span role="status" id="saved">Загрузка…</span><button class="right" id="reset">По умолчанию</button></div>
@@ -174,6 +176,7 @@ header a{color:var(--gold)}header{flex-wrap:wrap}
 <div id="bossTiles"></div>
 </div>
 <div id="targets" class="key"></div>
+<p class="hint">Для добавления комнаты включите «Комнаты .arm», нажмите внутри её границ и задайте имя. Если комнат с этим путём несколько, маршрут появится к каждой.</p>
 <p class="hint">Нажмите «Выход №1 ?», чтобы подставить тайл в форму. Знак «?» означает предположение по имени файла. Фиолетовый маркер может обозначать также портал или путевую точку.</p>
 <details><summary id="exitSummary">Тайлы у выходов</summary>
 <p class="hint">Для каждого выхода показано до пяти ближайших разных путей. Расстояния отсчитываются от выхода. Близость не гарантирует связь с дверью. Кнопка «В справочник» заполнит форму для текущей зоны. Проверьте белые кольца и нажмите «Добавить».</p>
@@ -184,7 +187,7 @@ header a{color:var(--gold)}header{flex-wrap:wrap}
 <div class="toolbar modes">
 <label>Область <select id="scope"><option value="current">Текущая локация</option><option value="global">Все локации</option><option value="zone">По коду локации</option></select></label>
 <input id="zoneCode" placeholder="Код, например 1_1_7_1" pattern="[A-Za-z0-9_\\-]{1,64}" maxlength="64" list="codes" hidden disabled><datalist id="codes"></datalist>
-<select id="source" aria-label="Источник"><option value="tile">Тайл</option><option value="object">Объект</option></select>
+<select id="source" aria-label="Источник"><option value="tile">Тайл</option><option value="room">Комната .arm</option><option value="object">Объект</option></select>
 <select id="match" aria-label="Сопоставление"><option value="exact">Точный путь</option><option value="name">Имя содержит</option><option value="contains">Путь содержит</option></select>
 <select id="ruleKind" aria-label="Тип цели"><option value="custom">Своя цель</option><option value="boss">Босс</option></select>
 </div>
@@ -219,7 +222,7 @@ header a{color:var(--gold)}header{flex-wrap:wrap}
 'use strict';
 const $=id=>document.getElementById(id);
 const names={player:'Игрок',monster:'Монстры',npc:'NPC',chest:'Сундуки',transition:'Переходы',other:'Прочее'};
-const sliders={scale:['Масштаб Tab',0.1,5,.01],offsetX:['Сдвиг X, px',-1500,1500,1],offsetY:['Сдвиг Y, px',-1500,1500,1],opacity:['Плотность слоя Tab',0,1,.01],panelScale:['Масштаб панели',.5,6,.1]};
+const sliders={wallClearance:['Отступ от стен, кл.',0,12,1],scale:['Масштаб Tab',0.1,5,.01],offsetX:['Сдвиг X, px',-1500,1500,1],offsetY:['Сдвиг Y, px',-1500,1500,1],opacity:['Плотность слоя Tab',0,1,.01],panelScale:['Масштаб панели',.5,6,.1]};
 let settings,frame,terrain,terrainId='',overview=false,saveTimer,revision=0,queue=Promise.resolve();
 async function get(url,options){
   const response=await fetch(url,options);
@@ -334,9 +337,21 @@ function list(){
   $('rows').replaceChildren(fragment);
 }
 let tiles=[],tileKey='',lastCatalog='',lastRules='',editingZone='';
-function chooseSource(path,tile,label){
+const sourceName={tile:'Тайл',room:'Комната',object:'Объект'};
+function roomList(){
+  const unique=new Map();
+  for(const r of frame?.rooms||[]){
+    const x=(r.minX+r.maxX)*11.5,y=(r.minY+r.maxY)*11.5;
+    unique.set([r.name,r.minX,r.minY,r.maxX,r.maxY].join('|'),{...r,path:r.name,x,y,source:'room'});
+  }
+  return [...unique.values()];
+}
+function sourceList(source){
+  return source==='room'?roomList():source==='tile'?tiles:(frame?.objects||[]);
+}
+function chooseSource(path,source,label){
   if(saving)return;
-  $('source').value=tile?'tile':'object';
+  $('source').value=source;
   $('pattern').value=path;$('match').value='exact';
   editingZone=frame.code;
   if(!editing)$('goalName').value=(label||path.split('/').pop().split('.')[0]).slice(0,48);
@@ -370,7 +385,7 @@ function offerBossTiles(point,id){
     btn.onclick=()=>{
       if(saving||mapZone!==id||!frame?.code)return;
       if(editing&&!confirm('Отменить редактирование и добавить новую цель?'))return;
-      clearForm();$('ruleKind').value='boss';chooseSource(t.path,true,'Босс');
+      clearForm();$('ruleKind').value='boss';chooseSource(t.path,'tile','Босс');
     };
     info.textContent=distance.toFixed(1)+' кл. до части · мест на карте '+n;
     name.textContent=t.path;row.append(btn,info,name);list.append(row);
@@ -433,7 +448,7 @@ function exitCandidates(){
       btn.onclick=()=>{
         if(saving)return;
         if(editing&&!confirm('Отменить редактирование и добавить новую цель?'))return;
-        clearForm();chooseSource(t.path,true,'Выход');
+        clearForm();chooseSource(t.path,'tile','Выход');
       };
       info.textContent=distance.toFixed(1)+' кл. до части '+part.x+' / '+part.y+
         ' · до центра группы '+Math.hypot(t.x-exit.x,t.y-exit.y).toFixed(1)+' кл. · мест '+n;
@@ -444,8 +459,8 @@ function exitCandidates(){
   }
 }
 function catalog(){
-  const tile=$('source').value==='tile', counts=new Map(), nearest=new Map();
-  for(const o of (tile?tiles:frame?.objects||[])){
+  const source=$('source').value,tile=source==='tile', counts=new Map(), nearest=new Map();
+  for(const o of sourceList(source)){
     if(o.x==null)continue;
     counts.set(o.path,(counts.get(o.path)||0)+1);
     const distance=Math.round(tile?closestPart(o,frame).distance:Math.hypot(o.x-frame.x,o.y-frame.y));
@@ -456,8 +471,8 @@ function catalog(){
   const matched=paths.filter(k=>matches(k,term,$('match').value));
   const count=matched.reduce((n,k)=>n+counts.get(k),0);
   $('matchCount').textContent=term?'Совпадений в зоне: '+count:'Выберите путь в каталоге ниже';
-  $('catalogSummary').textContent=(tile?'Фрагменты карты':'Объекты')+' · '+paths.length+' путей';
-  const key=JSON.stringify([frame?.code,tile,paths.map(k=>[k,counts.get(k),nearest.get(k)])]);
+  $('catalogSummary').textContent=(tile?'Фрагменты карты':source==='room'?'Комнаты .arm':'Объекты')+' · '+paths.length+' путей';
+  const key=JSON.stringify([frame?.code,source,paths.map(k=>[k,counts.get(k),nearest.get(k)])]);
   if(key===lastCatalog)return;
   lastCatalog=key;
   $('catalog').replaceChildren();$('catalogRows').replaceChildren();
@@ -465,7 +480,7 @@ function catalog(){
     $('catalog').append(new Option('',path));
     const row=$('catalogRows').insertRow(),btn=document.createElement('button');
     btn.textContent='Выбрать';
-    btn.onclick=()=>chooseSource(path,tile);
+    btn.onclick=()=>chooseSource(path,source);
     row.insertCell().append(btn);row.insertCell().textContent=nearest.get(path);row.insertCell().textContent=counts.get(path);row.insertCell().textContent=path;
   }
 }
@@ -580,16 +595,16 @@ function rules(){
         short=document.createElement('span'),path=document.createElement('code'),
         edit=document.createElement('button'),del=document.createElement('button');
       line.className='entry';title.textContent=r.label;
-      short.textContent=(r.source==='tile'?'Тайл':'Объект')+' · '+r.pattern.split('/').pop();
+      short.textContent=sourceName[r.source]+' · '+r.pattern.split('/').pop();
       summary.append(title,short);
-      if(r.source==='tile'&&tiles.length&&active){
-        const n=tiles.filter(t=>matches(t.path,r.pattern,r.match)).length;
+      if(r.source!=='object'&&active){
+        const n=sourceList(r.source).filter(t=>matches(t.path,r.pattern,r.match)).length;
         const badge=document.createElement('small');
         badge.textContent='×'+n;badge.title='Мест в этой зоне: '+n;
         if(!n)badge.style.color='var(--dim)';
         summary.append(badge);
       }
-      path.textContent=(r.source==='tile'?'Тайл':'Объект')+' · '+modes[r.match]+' · '+r.pattern;
+      path.textContent=sourceName[r.source]+' · '+modes[r.match]+' · '+r.pattern;
       summary.title=r.label+' · '+path.textContent;
       info.append(summary,path);
       edit.textContent='Изменить';edit.onclick=()=>editRule(zone,i,r);
@@ -646,13 +661,13 @@ function goals(){
   for(const goal of frame.routes||[]){
     const row=document.createElement('div');
     row.className='target';
-    const tile=goal.source==='tile';
+    const room=goal.source==='room',tile=goal.source==='tile'||room;
     const label=goal.label.replace(/ *[?]$/,'').replace(/ #\d+$/,'');
     const detail=goal.otherSection?'другой участок · до подхода '+Math.round(goal.distance)+' кл.':messages[goal.status]||Math.round(goal.distance)+' кл.';
-    function option(path,isTile,text){
+    function option(path,source,text){
       const btn=document.createElement('button'),caption=document.createElement('code');
       btn.type='button';btn.textContent=text;btn.style.color=routeColor(goal);
-      btn.onclick=()=>chooseSource(path,isTile,label);
+      btn.onclick=()=>chooseSource(path,source,label);
       caption.textContent=path.split('/').pop();caption.title=path;
       row.append(btn,caption);
     }
@@ -661,13 +676,13 @@ function goals(){
       text.style.color=routeColor(goal);
       text.textContent=goal.label+' · '+detail+(goal.source==='arenaDoor'?' · подход к переходу ':' · по рельефу ')+goal.x+' / '+goal.y;
       row.append(text);
-    }else option(goal.path,tile,goal.label+' · '+detail+' · '+(tile?'Тайл':'Объект')+' '+goal.x+' / '+goal.y);
-    if(goal.nearbyTile)option(goal.nearbyTile,true,'Тайл рядом · проверить');
+    }else option(goal.path,goal.source,goal.label+' · '+detail+' · '+sourceName[goal.source]+' '+goal.x+' / '+goal.y);
+    if(goal.nearbyTile)option(goal.nearbyTile,'tile','Тайл рядом · проверить');
     if(tile&&goal.points.length){
       const end=goal.points.at(-1),offset=Math.hypot(goal.x-end.x,goal.y-end.y);
       if(offset>0){
         const note=document.createElement('small');
-        note.textContent='Подход '+end.x+' / '+end.y+' · до центра тайла '+offset.toFixed(1)+' кл.';
+        note.textContent='Подход '+end.x+' / '+end.y+(room?' · до центра комнаты ':' · до центра тайла ')+offset.toFixed(1)+' кл.';
         row.append(note);
       }
     }
@@ -736,32 +751,44 @@ mapCanvas.onpointerup=e=>{
   drag=null;
   if(moved||saving)return;
   const p=view.world(...start),part=partAt(p);
-  selected=part;
+  const choices=$('showRooms').checked?roomList().filter(r=>
+    p.x>=23*r.minX&&p.x<23*r.maxX&&p.y>=23*r.minY&&p.y<23*r.maxY)
+    .sort((a,b)=>Math.hypot(p.x-a.x,p.y-a.y)-Math.hypot(p.x-b.x,p.y-b.y)):[];
+  if(part)choices.push({...part,source:'tile'});
+  const selector=$('pickCandidate');
+  selector.replaceChildren();
+  for(const c of choices)selector.add(new Option(sourceName[c.source]+' · '+c.path.split('/').pop()+' · '+c.x+' / '+c.y));
+  selector.hidden=choices.length<2;
   $('pick').hidden=false;
-  $('pickFields').hidden=!part;
   $('pickScope').value='current';
-  $('pickStatus').textContent='';
-  $('pickPath').textContent=part?part.path:'В этой точке нет прочитанного тайла';
-  $('pickInfo').textContent='X '+Math.floor(p.x)+' · Y '+Math.floor(p.y);
-  if(part){
-    const count=tiles.filter(t=>t.path===part.path).length;
-    $('pickInfo').textContent+=' · групп с этим путём '+count;
-    $('pickName').value=part.path.split('/').pop().replace(/\.tdt$/i,'').slice(0,48);
-  }
-  paint();
+  function selectCandidate(){
+    selected=choices[selector.selectedIndex]||null;
+    $('pickFields').hidden=!selected;
+    $('pickStatus').textContent='';
+    $('pickPath').textContent=selected?.path||'Нет данных в этой точке';
+    $('pickInfo').textContent='X '+Math.floor(p.x)+' · Y '+Math.floor(p.y);
+    if(selected){
+      const count=sourceList(selected.source).filter(t=>t.path===selected.path).length;
+      $('pickInfo').textContent=sourceName[selected.source]+' · центр '+selected.x+' / '+selected.y+' · мест '+count;
+      $('pickName').value=selected.path.split('/').pop().replace(/\.(tdt|arm)$/i,'').slice(0,48);
+    }
+    paint();
+  };
+  selector.onchange=selectCandidate;
+  selectCandidate();
 };
-function closePick(){selected=null;$('pick').hidden=true;paint()}
+function closePick(){selected=null;$('pickCandidate').onchange=null;$('pick').hidden=true;paint()}
 $('pickClose').onclick=closePick;
 $('pick').onsubmit=async e=>{
   e.preventDefault();
   const label=$('pickName').value.trim();
   if(!selected||!book||!frame?.code||saving||!label)return;
-  if(editing&&!confirm('Завершить редактирование без сохранения и добавить тайл?'))return;
+  if(editing&&!confirm('Завершить редактирование без сохранения и добавить цель?'))return;
   const zone=$('pickScope').value==='global'?'*':frame.code;
   const choice=selected;
   $('pickStatus').textContent='Сохранение…';
   $('pickSave').disabled=true;
-  const ok=await commit(null,null,{source:'tile',match:'exact',pattern:choice.path,label,kind:'custom'},zone);
+  const ok=await commit(null,null,{source:choice.source,match:'exact',pattern:choice.path,label,kind:'custom'},zone);
   $('pickSave').disabled=false;
   if(choice===selected){
     $('pickStatus').textContent=$('bookStatus').textContent;
@@ -839,7 +866,7 @@ function drawLayers(ctx,project,w,h){
       }
     }
   }
-  if(selected){
+  if(selected&&selected.source!=='room'){
     diamond(selected);ctx.fillStyle='#64ffe635';ctx.fill();ctx.lineWidth=2;ctx.strokeStyle='#72ffe6';ctx.stroke();
   }
   ctx.restore();
@@ -865,13 +892,16 @@ function paint(){
   }
   if($('showRooms').checked){
     ctx.save();ctx.textAlign='center';ctx.font='bold 12px sans-serif';
-    for(const r of frame.rooms||[]){
+    for(const r of roomList()){
       const color=/boss|arena/i.test(r.name)?'#ff9e67':'#83e6ff';
       ctx.strokeStyle=color;ctx.lineWidth=1;ctx.beginPath();
       for(const [u,v] of [[r.minX,r.minY],[r.maxX,r.minY],[r.maxX,r.maxY],[r.minX,r.maxY]])
         ctx.lineTo(...project(u*23,v*23));
       ctx.closePath();ctx.stroke();
-      const pos=project((r.minX+r.maxX)*11.5,(r.minY+r.maxY)*11.5),name=r.name.split('/').pop();
+      if(selected?.source==='room'&&selected.x===r.x&&selected.y===r.y&&selected.path===r.path){
+        ctx.fillStyle='#64ffe635';ctx.fill();ctx.lineWidth=2;ctx.strokeStyle='#72ffe6';ctx.stroke();
+      }
+      const pos=project(r.x,r.y),name=r.name.split('/').pop();
       ctx.strokeStyle='#101417';ctx.lineWidth=3;ctx.strokeText(name,...pos);
       ctx.fillStyle=color;ctx.fillText(name,...pos);
     }
@@ -920,7 +950,7 @@ function paint(){
   const term=$('pattern').value.trim().toLowerCase();
   if(term){
     ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.setLineDash([4,3]);
-    for(const o of ($('source').value==='tile'?tiles:frame.objects)){
+    for(const o of sourceList($('source').value)){
       const path=o.path.toLowerCase();
       if(o.x==null||!matches(path,term,$('match').value))continue;
       ctx.beginPath();ctx.arc(...project(o.x,o.y),14,0,Math.PI*2);ctx.stroke();
@@ -937,7 +967,7 @@ async function poll(){
       $('bossChoices').hidden=true;$('dumpInfo').textContent='';
       $('routeFocus').value='';mapZone=id;resetCamera();selected=null;$('pick').hidden=true;parts.clear();
     }
-    const newKey=id+'-'+frame.tileCount;
+    const newKey=id+'-'+frame.tileCount+'-'+frame.rooms?.length;
     if(tileKey!==newKey){
       tiles=[];
       if(frame.tileCount)tiles=await get('/api/tiles?id='+encodeURIComponent(id));
