@@ -111,6 +111,7 @@ header a{color:var(--gold)}header{flex-wrap:wrap}
 <div class="toolbar"><h2>Карта</h2><div class="row"><button id="near" class="active">Вокруг игрока</button><button id="all">Вся зона</button></div></div>
 <div class="toolbar mapTools">
 <label>Сетка <select id="stepGrid"><option value="0">Выкл.</option><option value="10">10 × 10</option><option value="1">1 × 1</option></select></label>
+<label><input type="checkbox" id="showRooms"> Комнаты .arm</label>
 <label><input type="checkbox" id="showParts"> Все тайлы</label>
 <label title="Скрыть пути, если ближайшая к тайлу проходимая клетка недоступна с этого участка"><input type="checkbox" data-key="localRoutesOnly"> Только свой участок</label>
 <select id="routeFocus" aria-label="Показать маршрут на сайте"><option value="">Все маршруты</option></select>
@@ -162,7 +163,7 @@ header a{color:var(--gold)}header{flex-wrap:wrap}
 <label><input type="checkbox" data-key="bosses">Боссы</label>
 <label><input type="checkbox" data-key="arenaHints">Искать арену по тайлам и рельефу</label>
 </div>
-<div class="hint">При включённых «Боссах» и отсутствии тайла босса в справочнике радар предложит до трёх маршрутов «Арена ?» по именам файлов. На Crater дополнительно проверяется рисунок препятствий около предполагаемого босса. Возможны ложные совпадения.</div>
+<div class="hint">При включённых «Боссах» и отсутствии тайла босса в справочнике радар предложит до трёх маршрутов «Арена ?» по именам файлов. На Lookout радар ищет доступную сторону перехода Arena. Перейдите вручную по надписи в игре. На Crater дополнительно проверяется рисунок препятствий около предполагаемого босса. Возможны ложные совпадения.</div>
 <div class="toolbar modes">
 <button id="dumpMap">Скачать дамп карты</button>
 <button id="dumpBoss">Я у босса · скачать и показать тайлы</button>
@@ -655,10 +656,10 @@ function goals(){
       caption.textContent=path.split('/').pop();caption.title=path;
       row.append(btn,caption);
     }
-    if(goal.source==='terrain'){
+    if(goal.source==='terrain'||goal.source==='arenaDoor'){
       const text=document.createElement('span');
       text.style.color=routeColor(goal);
-      text.textContent=goal.label+' · '+detail+' · по рельефу '+goal.x+' / '+goal.y;
+      text.textContent=goal.label+' · '+detail+(goal.source==='arenaDoor'?' · подход к переходу ':' · по рельефу ')+goal.x+' / '+goal.y;
       row.append(text);
     }else option(goal.path,tile,goal.label+' · '+detail+' · '+(tile?'Тайл':'Объект')+' '+goal.x+' / '+goal.y);
     if(goal.nearbyTile)option(goal.nearbyTile,true,'Тайл рядом · проверить');
@@ -682,6 +683,7 @@ function goals(){
   $('tileStatus').textContent=frame.tileCount?'Мест на карте: '+frame.tileCount:'Фрагменты пока не прочитаны';
   const coverage=frame.tileStatus?.match(/read=(\d+\/\d+)/);
   if(coverage)$('tileStatus').textContent+=' · прочитано частей '+coverage[1];
+  $('tileStatus').textContent+=' · комнат .arm '+(frame.rooms?.length||0);
   $('tileStatus').title=frame.tileStatus||'';
   exitCandidates();catalog();rules();
 }
@@ -788,6 +790,7 @@ window.addEventListener('keydown',e=>{
 });
 new ResizeObserver(()=>paint()).observe(mapCanvas);
 $('showParts').onchange=paint;
+$('showRooms').onchange=paint;
 $('stepGrid').onchange=()=>{
   const step=Number($('stepGrid').value);
   if(step&&viewTransform&&viewTransform.scale*step<3)
@@ -859,6 +862,20 @@ function paint(){
   if(terrain&&settings.terrain){
     ctx.save();ctx.transform(a*scale,-b*scale,-a*scale,-b*scale,...project(0,0));
     ctx.drawImage(terrain,0,0);ctx.restore();
+  }
+  if($('showRooms').checked){
+    ctx.save();ctx.textAlign='center';ctx.font='bold 12px sans-serif';
+    for(const r of frame.rooms||[]){
+      const color=/boss|arena/i.test(r.name)?'#ff9e67':'#83e6ff';
+      ctx.strokeStyle=color;ctx.lineWidth=1;ctx.beginPath();
+      for(const [u,v] of [[r.minX,r.minY],[r.maxX,r.minY],[r.maxX,r.maxY],[r.minX,r.maxY]])
+        ctx.lineTo(...project(u*23,v*23));
+      ctx.closePath();ctx.stroke();
+      const pos=project((r.minX+r.maxX)*11.5,(r.minY+r.maxY)*11.5),name=r.name.split('/').pop();
+      ctx.strokeStyle='#101417';ctx.lineWidth=3;ctx.strokeText(name,...pos);
+      ctx.fillStyle=color;ctx.fillText(name,...pos);
+    }
+    ctx.restore();
   }
   if(frame.width)drawLayers(ctx,project,w,h);
   const focus=$('routeFocus').value;

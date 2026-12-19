@@ -169,7 +169,7 @@ public sealed class Poe1Server : IDisposable
                 Send(new
                 {
                     session, view.Status, view.MapOpen, frame?.Code, frame?.Name, frame?.Generation, frame?.Route,
-                    frame?.Routes, frame?.TileStatus, tileCount = frame?.Tiles.Count,
+                    frame?.Routes, rooms = frame?.Rooms, frame?.TileStatus, tileCount = frame?.Tiles.Count,
                     x = frame?.Grid.X, y = frame?.Grid.Y, width = frame?.Map?.Width, height = frame?.Map?.Height,
                     tree = frame?.TreeOffset, gridVector = frame?.GridOffset,
                     exits = frame?.KnownExits.Select(d => new { d.Path, x = d.Grid?.X, y = d.Grid?.Y }),

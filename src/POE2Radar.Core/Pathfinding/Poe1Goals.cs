@@ -17,7 +17,7 @@ public sealed record GoalRoute(string Label, string Kind, string Source, int X, 
     float Distance, PathCell[] Points, string Path, string? NearbyTile, string Color = "#ffbf4c", bool OtherSection = false);
 
 /// <summary>Resolve rules against this instance. Persist only paths and area codes, never coordinates.</summary>
-public sealed class Poe1Goals
+public sealed partial class Poe1Goals
 {
     readonly record struct Target(PathCell Cell, string Label, string Kind, string Source, string Path);
     readonly List<Target> staticTargets = [];
@@ -136,10 +136,12 @@ public sealed class Poe1Goals
         {
             tileKey = key;
             staticTargets.Clear();
+            entranceSide = null;
             foreach (var tile in frame.Tiles) Consider(tile, true);
             if (bosses && arenaHints && !staticTargets.Any(t => t.Kind == "boss"))
             {
-                if (CraterHint(frame) is { } crater) staticTargets.Add(crater);
+                if (LookoutEntrance(frame) is { } door) staticTargets.Add(door);
+                else if (CraterHint(frame) is { } crater) staticTargets.Add(crater);
                 else foreach (var hint in ArenaCandidates(frame.Tiles)
                     .Where(t => !active.Any(r => r.Tile && r.Matches(t.Path))).Take(3))
                     if (hint.Grid is { } p && Inside(p))
@@ -160,7 +162,8 @@ public sealed class Poe1Goals
         }
 
         // A loaded boss (including a corpse) supersedes the terrain prediction.
-        var chosen = targets.Concat(staticTargets.Where(t => t.Source != "terrain" ||
+        var chosen = targets.Concat(staticTargets.Where(t => t.Source == "arenaDoor" ?
+                OnEntranceSide(frame.Grid) : t.Source != "terrain" ||
                 !frame.Objects.Any(o => o.Grid != null && o.Path.StartsWith(t.Path, StringComparison.OrdinalIgnoreCase))))
             .OrderBy(t => t.Kind != "custom").ThenBy(t => t.Source == "tile")
             .ThenBy(t => t.Kind != "boss").ThenBy(t => t.Kind != "exit")

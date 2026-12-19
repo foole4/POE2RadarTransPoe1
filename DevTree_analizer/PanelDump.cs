@@ -112,6 +112,34 @@ public partial class DevPlugin
                 return null;
             }
         }
+        // Match only the already known graph/room instance to direct and vector
+        // references. Keep relative offsets when the user has hidden addresses.
+        object MapLinks(object parent, object child, int size)
+        {
+            if (parent is not RemoteMemoryObject root || child is not RemoteMemoryObject target ||
+                root.Address <= 0 || target.Address <= 0) return null;
+            var words = ui.M.ReadPointersArray(root.Address,root.Address+size);
+            var links = new List<string>();
+            for (int i = 0; i < words.Count; i++)
+            {
+                long first = words[i];
+                if (first == target.Address) links.Add($"direct +0x{i*8:X}");
+                if (i+2 >= words.Count || first < 0x10000 || first >= 0x7FFFFFFFFFFF || first%8 != 0) continue;
+                long end = words[i+1], cap = words[i+2];
+                if (end <= first || end > first+65536 || cap < end || cap > first+131072 || (end-first)%8 != 0) continue;
+                if (target.Address >= first && target.Address < end)
+                    links.Add($"inline +0x{i*8:X} bytes={end-first} delta={target.Address-first}");
+                if (end-first > 1024) continue;
+                try
+                {
+                    var items = ui.M.ReadPointersArray(first,end);
+                    for (int j = 0; j < items.Count; j++)
+                        if (items[j] == target.Address) links.Add($"vector +0x{i*8:X} index={j}");
+                }
+                catch (Exception) { continue; }
+            }
+            return new { parent = Id(root.Address), child = Id(target.Address), links };
+        }
         // Only explicitly named scalar properties can leave the plugin thread.
         object Fields(object obj, string names)
         {
@@ -281,8 +309,11 @@ public partial class DevPlugin
                 area = Fields(state.Data.CurrentArea,"Id Name"),
                 graphs = Rows("AreaGraphs", () => state.Data.AreaGraphs, 64, graph => new
                 {
+                    graphLinks = Safe("GraphLinks", () => MapLinks(state.Data,graph,0x2000)),
+                    roomLinks = Safe("RoomLinks", () => MapLinks(graph,graph.Rooms.FirstOrDefault(),0x180)),
                     rooms = Rows("Rooms", () => graph.Rooms, 1024, room => new
                     {
+                        instance = Safe("RoomInstance", () => Fields(room,"Name")),
                         room.Name, minX = room.MinCoord.X, minY = room.MinCoord.Y,
                         maxX = room.MaxCoord.X, maxY = room.MaxCoord.Y
                     })

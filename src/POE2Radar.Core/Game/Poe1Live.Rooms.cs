@@ -5,12 +5,30 @@ public sealed partial class Poe1Live
     public sealed record RoomHint(int VectorOffset, int Graph, string Name, int MinX, int MinY, int MaxX, int MaxY);
     IReadOnlyList<RoomHint> rooms = [];
 
-    // Experimental. The outer vector offset is unknown. Only export plausible named
-    // rectangles for comparison with reference captures, never use them as live targets.
+    // The outer vector offset is unknown. Require a terrain resource and valid bounds.
+    string ReadRoomName(nint definition)
+    {
+        static bool Valid(string value) => value.StartsWith("Metadata/Terrain/", StringComparison.OrdinalIgnoreCase)
+            && value.EndsWith(".arm", StringComparison.OrdinalIgnoreCase) && value.All(c => c is >= ' ' and <= '~');
+        foreach (var address in new[] { Ptr(definition+8), definition+8, Ptr(definition), definition })
+        {
+            if (address < 0x10000) continue;
+            var wide = Text(address, 256);
+            if (Valid(wide)) return wide;
+            var bytes = new byte[256];
+            int length = read(address, bytes);
+            if (length <= 0) continue;
+            int end = Array.IndexOf(bytes,(byte)0,0,length);
+            if (end <= 0) continue;
+            var narrow = System.Text.Encoding.UTF8.GetString(bytes,0,end);
+            if (Valid(narrow)) return narrow;
+        }
+        return "";
+    }
     IReadOnlyList<RoomHint> FindRooms(ReadOnlySpan<byte> areaData, int width, int height)
     {
         var found = new List<RoomHint>();
-        int remaining = 256;
+        int remaining = 512;
         for (int offset = 0; offset + 24 <= dimensionsOffset && offset + 24 <= areaData.Length; offset += 8)
         {
             long first = BitConverter.ToInt64(areaData[offset..]);
@@ -20,9 +38,10 @@ public sealed partial class Poe1Live
                 cap > first + 4096 || (end-first)%8 != 0 || end-first > 8*64) continue;
             var pointers = new byte[end-first];
             if (read((nint)first, pointers) != pointers.Length) continue;
-            for (int i = 0; i < pointers.Length; i += 8)
+            // Check the first inline graph as well as pointers in the vector.
+            for (int i = -8; i < pointers.Length; i += 8)
             {
-                long graph = BitConverter.ToInt64(pointers, i);
+                long graph = i < 0 ? first : BitConverter.ToInt64(pointers, i);
                 if (graph < 0x10000 || graph >= 0x7FFFFFFFFFFF || graph%8 != 0) continue;
                 if (--remaining < 0) return found;
                 var vector = (nint)graph + 0x58;
@@ -40,9 +59,8 @@ public sealed partial class Poe1Live
                     long definition = BitConverter.ToInt64(data,j);
                     if (definition < 0x10000 || definition >= 0x7FFFFFFFFFFF) continue;
                     if (--remaining < 0) return found;
-                    var name = Text(Ptr((nint)definition+8),128);
-                    if (name.Length is < 2 or >= 128 || !name.Any(char.IsAsciiLetter) ||
-                        name.Any(c => c < 32 || c > 126)) continue;
+                    var name = ReadRoomName((nint)definition);
+                    if (name.Length == 0) continue;
                     found.Add(new(offset,i/8,name,x,y,right,bottom));
                 }
             }
