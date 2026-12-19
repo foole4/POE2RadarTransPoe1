@@ -167,8 +167,10 @@ public partial class DevPlugin : BaseSettingsPlugin<DevSetting>
         _customDisplayCache.Clear();
     }
 
+    private object _diagnosticArea;
     public override void AreaChange(AreaInstance area)
     {
+        _diagnosticArea = area;
         ClearCollections();
         InitObjects();
     }

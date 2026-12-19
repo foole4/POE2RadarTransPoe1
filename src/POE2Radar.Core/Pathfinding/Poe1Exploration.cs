@@ -330,14 +330,20 @@ public sealed partial class Poe1Exploration : IDisposable
                         {
                             // Allow enough look-ahead to prefer a broad unexplored
                             // area within the current region.
-                            horizon = Math.Min(horizon,cost+2.5f*radius);
-                            float score = gain/(cost+radius*.45f);
+                            horizon = Math.Min(horizon,cost+1.15f*radius);
+                            // Prefer nearby gaps and continuous sweeps over switching
+                            // sides for a slightly larger patch.
+                            float score = MathF.Sqrt(gain)/(cost+radius*.30f);
+                            int tail = path[^1], behind = path[Math.Max(0,path.Count-1-radius/2)];
+                            int dx0 = x-tail%W, dy0 = y-tail/W;
+                            if (dx0*(tail%W-behind%W)+dy0*(tail/W-behind/W)<0)
+                                score *= .65f;
                             if (score > best)
                             {
                                 best = score;
                                 end = u;
                             }
-                            if (gain == Math.Min(remaining,pending)) break;
+                            if (gain == Math.Min(remaining,pending)) { end=u; break; }
                         }
                     }
                     for (int k = 0; k < Steps.Length; k++)
@@ -537,7 +543,11 @@ public sealed partial class Poe1Exploration : IDisposable
                 if (d > look*look || !current.Clear(cell,route[i])) continue;
                 // A point inside the tolerance must not pull us back onto a
                 // fully revealed return leg.
-                if (current.NewArea(route[i])==0) continue;
+                int revealed = current.NewArea(route[i]);
+                if (revealed==0) continue;
+                // Keep a useful turn until its footprint is covered. Do not
+                // advance onto a weaker return leg just because it is close.
+                if (best>=0 && revealed < current.NewArea(route[best])) break;
                 best = i;
                 // Advance past bends already within reach, retaining the
                 // unvisited tail when only the edge of the circle touched it.

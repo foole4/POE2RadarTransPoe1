@@ -272,6 +272,19 @@ public partial class DevPlugin
         const string tab = "Name VisibleIndex TabType RemoveOnly IsHidden Flags Affinity";
         var nav = new ElementSnapshot(Id);
         var navigation = nav.Navigation(ui);
+        object AreaValues(object source)
+        {
+            if (source == null) return null;
+            var values = new Dictionary<string,object>();
+            foreach (var prop in source.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            {
+                if (!new[] { "Hash","AreaHash","InstanceId","AreaInstanceId","AreaId","Id","Seed","AreaSeed","Name","AreaName","Level","AreaLevel" }
+                    .Contains(prop.Name,StringComparer.OrdinalIgnoreCase)) continue;
+                if (prop.PropertyType.IsPrimitive || prop.PropertyType == typeof(string))
+                    values[prop.Name] = Safe(prop.Name, () => prop.GetValue(source));
+            }
+            return values;
+        }
         var result = new {
             schema = "poe1-panels/1", started, hidden, ui = Id(ui.Address), player = Id(player.Address),
             server = Id(server.Address), references, panels, navigation, navigationErrors = nav.Errors, navigationLimited = nav.Limited,
@@ -321,6 +334,14 @@ public partial class DevPlugin
                 tiles = Rows("Tiles", () => state.Data.Tiles, 65536, tile => new
                 {
                     tile.Name, tile.Path, x = tile.Coordinate.X, y = tile.Coordinate.Y
+                })
+            }),
+            mapIdentity = !deep ? null : Safe("MapIdentity", () => new {
+                area = AreaValues(_diagnosticArea), stateFields = AreaValues(state),
+                world = AreaValues(state.GetType().GetProperty("Data")?.GetValue(state)),
+                playerGrid = new { x = player.GridPosNum.X, y = player.GridPosNum.Y },
+                objects = Rows("GridPos", () => GameController.Entities, 512, e => new {
+                    address = Id(e.Address), path = e.Path, x = e.GridPosNum.X, y = e.GridPosNum.Y
                 })
             }),
             layoutHints = Safe("LayoutHints", () => LayoutHints(deep)),
