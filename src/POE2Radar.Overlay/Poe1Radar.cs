@@ -92,6 +92,8 @@ internal static class Poe1Radar
                 bool visible = false;
                 using var explorer = new POE2Radar.Core.Pathfinding.Poe1Exploration(Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"PoE1Radar","Exploration"));
+                panel.Explorer = explorer;
+                bool previousF10 = false;
                 using var movement = new Poe1ExploreInput();
                 IReadOnlyList<POE2Radar.Core.Pathfinding.GoalRule>? previousRules = null;
                 POE2Radar.Core.Pathfinding.GoalRule[] localRules = [];
@@ -105,6 +107,13 @@ internal static class Poe1Radar
                     if (now >= nextFrame) client.Refresh();
                     var hwnd = client.MainWindowHandle;
                     bool active = hwnd != 0 && hwnd == GetForegroundWindow();
+                    bool f10 = Down(0x79);
+                    if (active && f10 && !previousF10)
+                    {
+                        panel.ShowFog = !panel.ShowFog;
+                        nextFrame = 0;
+                    }
+                    previousF10 = f10;
                     if (toggle.Update(active, Down(9), Down(0x77), Down(0x12) || Down(0x11) || Down(0x10)))
                         nextFrame = 0;
                     if (now < nextFrame && visible == active) { Thread.Sleep(2); continue; }
@@ -189,6 +198,7 @@ internal static class Poe1Radar
                             $"located={frame.Objects.Count(o => o.Grid != null)} gridVector=+0x{frame.GridOffset:X} " +
                             $"terrain={frame.Map?.Width ?? 0}x{frame.Map?.Height ?? 0} {live.Diagnostics} " +
                             $"explore={frame.Exploration?.Status ?? "off"} exits={frame.KnownExits.Length} " +
+                            $"visited={frame.Exploration?.Visited}/{frame.Exploration?.Total} radius={frame.Exploration?.Radius} fog={panel.ShowFog} " +
                             (explorer.Failure is { } failure ? $"exploreError=[{failure}] " : "") +
                             $"items={frame.Objects.Count(o=>o.Item!=null)} bases={frame.Objects.Count(o=>o.Item?.BaseName!=null)} icons={frame.Objects.Count(o=>o.Item?.Icon!=null)} labels={plugins.Status}{sampleInfo} hp={frame.Objects.Count(o=>o.Hp!=null)} rarity={frame.Objects.Count(o=>o.Rarity!=null)} dead={frame.Objects.Count(o=>o.Hp==0)} tiles={frame.TileStatus} goals={frame.Routes.Count} ready={frame.Routes.Count(r => r.Points.Length > 0)}");
                         if (frame == null)
@@ -222,6 +232,8 @@ internal static class Poe1Radar
 
     sealed class Panel(OverlayWindow window, bool topDown, Poe1Plugins plugins) : IDisposable
     {
+        public POE2Radar.Core.Pathfinding.Poe1Exploration? Explorer { get; set; }
+        public bool ShowFog { get; set; }
         readonly TerrainBitmap terrain = new(window.RenderTarget);
         readonly ID2D1SolidColorBrush brush = window.RenderTarget.CreateSolidColorBrush(new Color4(1, 1, 1, 1));
         readonly IDWriteTextFormat font = window.DWriteFactory.CreateTextFormat("Consolas", null,
@@ -320,6 +332,29 @@ internal static class Poe1Radar
                     }
                 }
             }
+            if (full && ShowFog)
+            {
+                if (f.Exploration is { Total: > 0 } coverage && Explorer is { } explorer &&
+                    System.Numerics.Matrix3x2.Invert(transform,out var inverse))
+                {
+                    var half = new XY(window.Width*.5f,window.Height*.5f);
+                    var mid = XY.Transform(half,inverse);
+                    float extent = Math.Abs(inverse.M12)*half.X + Math.Abs(inverse.M22)*half.Y + 2;
+                    var previous = rt.Transform;
+                    var aa = rt.AntialiasMode;
+                    try
+                    {
+                        rt.Transform = transform;
+                        rt.AntialiasMode = AntialiasMode.Aliased;
+                        brush.Color = new Color4(.14f,.085f,.32f,.84f);
+                        foreach (var run in explorer.Fog((int)(mid.Y-extent),(int)(mid.Y+extent)))
+                            rt.FillRectangle(new Vortice.RawRectF(run.X,run.Y,run.End,run.Y+1),brush);
+                    }
+                    finally { rt.Transform = previous; rt.AntialiasMode = aa; }
+                    Label($"F10 Fog | R {coverage.Radius} | {100d*coverage.Visited/coverage.Total:F1}% / {coverage.Goal}%",30,Gold);
+                }
+                else Label("F10 Fog | "+(f.Exploration?.Status ?? "Enable exploration"),30,Gold);
+            }
             void DrawRoute(POE2Radar.Core.Pathfinding.PathCell[] points, Color4 color, string label)
             {
                 if (points.Length == 0) return;
@@ -345,7 +380,7 @@ internal static class Poe1Radar
             }
             if (f.Exploration is { } survey)
             {
-                if (settings.ShowVision)
+                if (settings.ShowVision || (full && ShowFog))
                 {
                     rt.PushAxisAlignedClip(bounds, AntialiasMode.Aliased);
                     try

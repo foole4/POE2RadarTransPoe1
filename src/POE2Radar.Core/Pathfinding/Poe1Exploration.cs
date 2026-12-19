@@ -19,8 +19,30 @@ public sealed partial class Poe1Exploration : IDisposable
         static int[] Circle(int r) => Enumerable.Range(-r,2*r+1)
             .Select(y => (int)Math.Sqrt(r*r-y*y)).ToArray();
         readonly int[] spans = Circle(radius);
-        // Leave a small overlap for steering error. Actual visits use full vision.
-        readonly int[] planned = Circle(Math.Max(1,radius-Math.Clamp(radius/8,1,7)));
+        readonly int[] unseen = new int[(map.Walkable.Length+31)/32];
+        readonly List<(int Left,int Right)>?[] runs = new List<(int,int)>?[map.Height];
+
+        public IEnumerable<(int X,int Y,int End)> Fog(int top,int bottom)
+        {
+            for (int y=Math.Max(0,top); y<Math.Min(H,bottom); y++)
+            {
+                if (runs[y] is not { } row)
+                {
+                    runs[y] = row = [];
+                    int left = -1;
+                    for (int x=0; x<=W; x++)
+                    {
+                        int k = y*W+x;
+                        if (x<W && (unseen[k>>5] & (1<<(k&31)))!=0)
+                        {
+                            if (left<0) left=x;
+                        }
+                        else if (left>=0) { row.Add((left,x)); left=-1; }
+                    }
+                }
+                foreach (var run in row) yield return (run.Left,y,run.Right);
+            }
+        }
 
         public void Flood(int start, CancellationToken token)
         {
@@ -29,6 +51,7 @@ public sealed partial class Poe1Exploration : IDisposable
             {
                 if (Reachable[i] || map.Walkable[i] == 0) return;
                 Reachable[i] = true;
+                unseen[i>>5] |= 1<<(i&31);
                 queue.Enqueue(i);
             }
             Add(start);
@@ -51,7 +74,7 @@ public sealed partial class Poe1Exploration : IDisposable
 
         int Mark(BitArray bits, int cell, int previous, int[]? fog, ref int pending)
         {
-            var circle = fog == null ? spans : planned;
+            var circle = spans;
             int r = circle.Length/2;
             int x = cell%W, y = cell/W, added = 0;
             for (int row = Math.Max(0,y-r); row <= Math.Min(H-1,y+r); row++)
@@ -81,24 +104,18 @@ public sealed partial class Poe1Exploration : IDisposable
                             pending--;
                         }
                     }
+                    else
+                    {
+                        unseen[k>>5] &= ~(1<<(k&31));
+                        runs[row] = null;
+                    }
                     added++;
                 }
             }
             return added;
         }
 
-        public bool Reveals(int cell)
-        {
-            int x = cell%W, y = cell/W;
-            for (int row = Math.Max(0,y-radius); row <= Math.Min(H-1,y+radius); row++)
-            {
-                int span = spans[row-y+radius];
-                int right = row*W+Math.Min(W-1,x+span);
-                for (int i = row*W+Math.Max(0,x-span); i <= right; i++)
-                    if (Reachable[i] && !Seen[i]) return true;
-            }
-            return false;
-        }
+        public int NewArea(int cell) => Gain(unseen,cell%W,cell/W);
 
         public bool Clear(int a, int b)
         {
@@ -117,11 +134,11 @@ public sealed partial class Poe1Exploration : IDisposable
         // Each packed word contains only reachable cells still hidden by fog.
         int Gain(int[] fog, int x, int y)
         {
-            int r = planned.Length/2;
+            int r = spans.Length/2;
             int count = 0;
             for (int row = Math.Max(0,y-r); row <= Math.Min(H-1,y+r); row++)
             {
-                int span = planned[row-y+r];
+                int span = spans[row-y+r];
                 int left = row*W + Math.Max(0,x-span);
                 int right = row*W + Math.Min(W-1,x+span);
                 int first = left >> 5, last = right >> 5;
@@ -214,7 +231,7 @@ public sealed partial class Poe1Exploration : IDisposable
 
         // Compare new area per travel cost at reachable viewpoints, including
         // viewpoints already visited by the edge of an earlier circle.
-        public List<int> Plan(int start, BitArray covered, int remaining, int clearance, bool resume, int avoid, CancellationToken token)
+        public List<int> Plan(int start, BitArray covered, int remaining, int allowance, int clearance, bool resume, int avoid, CancellationToken token)
         {
             var walls = clearance > 0 ? new Poe1Clearance(map) : null;
             var weights = Poe1Clearance.Weights(clearance);
@@ -264,8 +281,18 @@ public sealed partial class Poe1Exploration : IDisposable
             while (remaining > 0)
             {
                 token.ThrowIfCancellationRequested();
-                while (pending == 0)
+                // Ignore small fringes only within the global uncovered budget.
+                // They stay unseen and never contribute to actual or predicted visits.
+                while (true)
                 {
+                    if (pending>0)
+                    {
+                        int fringe = Math.Min(radius*radius/8, sweep.Current.Cells.Count/20);
+                        if (pending>fringe || pending>allowance) break;
+                        allowance -= pending;
+                        foreach (int k in sweep.Current.Cells) fog[k>>5] &= ~(1<<(k&31));
+                        pending = 0;
+                    }
                     if (!sweep.MoveNext()) throw new InvalidOperationException("Missing exploration region");
                     foreach (int k in sweep.Current.Cells)
                     {
@@ -354,6 +381,10 @@ public sealed partial class Poe1Exploration : IDisposable
             return path;
         }
     }
+
+    // Enumerate on the render thread only. Simulated coverage never affects this mask.
+    public IEnumerable<(int X,int Y,int End)> Fog(int top,int bottom) =>
+        section?.Fog(top,bottom) ?? Enumerable.Empty<(int,int,int)>();
 
     uint generation;
     Poe2Live.TerrainData? terrain;
@@ -477,9 +508,20 @@ public sealed partial class Poe1Exploration : IDisposable
         if (walk is { } route)
         {
             if (cell == renderedCell) return State("ready",rendered);
+            // Ignore tiny gains on the edge of a circle while a larger gain
+            // remains ahead. Keep the first useful step if only scraps remain.
+            int threshold = percent==100 ? 1 : Math.Max(1,Math.Min(range*range/16,remaining/8));
+            int firstUseful = -1;
             // Drop viewpoints whose entire useful footprint was already seen,
             // including coverage gained while walking off the planned line.
-            while (cursor < route.Count && !current.Reveals(route[cursor])) cursor++;
+            while (cursor < route.Count)
+            {
+                int gain = current.NewArea(route[cursor]);
+                if (gain>=threshold) break;
+                if (gain>0 && firstUseful<0) firstUseful=cursor;
+                cursor++;
+            }
+            if (cursor==route.Count && firstUseful>=0) cursor=firstUseful;
             if (cursor >= route.Count)
             {
                 Stop();
@@ -493,10 +535,13 @@ public sealed partial class Poe1Exploration : IDisposable
                 int dx = route[i]%w-x, dy = route[i]/w-y;
                 int d = dx*dx+dy*dy;
                 if (d > look*look || !current.Clear(cell,route[i])) continue;
+                // A point inside the tolerance must not pull us back onto a
+                // fully revealed return leg.
+                if (current.NewArea(route[i])==0) continue;
                 best = i;
                 // Advance past bends already within reach, retaining the
                 // unvisited tail when only the edge of the circle touched it.
-                if (d > tolerance*tolerance && current.Reveals(route[i])) break;
+                if (d > tolerance*tolerance) break;
             }
             var points = new List<PathCell> { new(x,y) };
             if (best >= 0)
@@ -536,7 +581,8 @@ public sealed partial class Poe1Exploration : IDisposable
             var token = (cancel = new()).Token;
             var coverage = new BitArray(current.Seen);
             bool resume = avoid < 0 && (resumed || history.Count > 1);
-            planning = Task.Run(() => current.Plan(cell,coverage,remaining,clearance,resume,avoid,token),token);
+            int allowance = current.Total-current.Visited-remaining;
+            planning = Task.Run(() => current.Plan(cell,coverage,remaining,allowance,clearance,resume,avoid,token),token);
         }
         return State("planning");
     }
