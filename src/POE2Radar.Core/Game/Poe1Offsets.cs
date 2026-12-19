@@ -5,6 +5,12 @@ public static class Poe1Offsets
 {
     public const int Slot = 0x46421C0, Current = 0x10, Area = 0x218, Info = 0xC0, Character = 0x980;
 
+    public static class ItemMods
+    {
+        public const int Implicit=0xC0, Explicit=0xD8, Enchanted=0xF0;
+        public const int Stride=0x38, Definition=0x28;
+    }
+
     public static class Ui
     {
         public const int InGameUi = 0x290, AlternateUi = 0xBE8, Hover = 0x840;

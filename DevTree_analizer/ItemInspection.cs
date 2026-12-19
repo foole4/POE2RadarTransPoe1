@@ -49,6 +49,49 @@ public partial class DevPlugin
             item=id(entity.Address),path=entity.Path,cellOffsets };
         if (component==null || component.Address==0) return new { info,status="No Mods component" };
         var header=ui.M.ReadPointersArray(component.Address,component.Address+0x400);
+        // Export offsets of matches only. Small values such as rarity are
+        // ambiguous until the same position matches across different items.
+        object Scalar(int value)
+        {
+            var positions=new List<string>();
+            for (int i=2;i<header.Count;i++)
+                for(int shift=0;shift<=32;shift+=32)
+                    if (unchecked((int)(header[i]>>shift))==value)
+                        positions.Add($"0x{i*8+shift/8:X}");
+            return new { value,positions };
+        }
+        object TitleLinks()
+        {
+            var title=component.UniqueName;
+            if (string.IsNullOrWhiteSpace(title) || title.Length>100) return null;
+            var links=new List<object>();
+            for(int i=2;i<24;i++)
+            {
+                long start=header[i],end=header[i+1];
+                if (start<65536 || end<=start || end>=0x800000000000 || end-start>160 || (end-start)%8!=0) continue;
+                var entries=ui.M.ReadPointersArray(start,end);
+                for(int j=0;j<entries.Count;j++)
+                {
+                    long pointer=entries[j];
+                    if(pointer<65536 || pointer>=0x800000000000) continue;
+                    snapshot.Read("name row",()=>{
+                        var row=ui.M.ReadPointersArray(pointer,pointer+48);
+                        for(int k=0;k<row.Count;k++)
+                        {
+                            long text=row[k];
+                            if(text<65536 || text>=0x800000000000 || (text&1)!=0) continue;
+                            var words=ui.M.ReadPointersArray(text,text+((title.Length+4)/4)*8);
+                            var raw=words.SelectMany(x=>BitConverter.GetBytes((long)x)).ToArray();
+                            var part=System.Text.Encoding.Unicode.GetString(raw).Split('\0')[0];
+                            if(part.Length>=2 && title.Split(' ').Append(title).Contains(part))
+                                links.Add(new { vector=$"0x{i*8:X}",bytes=end-start,entry=$"0x{j*8:X}",field=$"0x{k*8:X}",part });
+                        }
+                        return null;
+                    });
+                }
+            }
+            return new { title,links };
+        }
         object Group(string name)
         {
             var sequence=component.GetType().GetProperty(name)?.GetValue(component) as IEnumerable;
@@ -68,13 +111,18 @@ public partial class DevPlugin
                 var fields=ui.M.ReadPointersArray(row.Address,row.Address+56);
                 var offsets=Enumerable.Range(0,fields.Count).Where(i=>pointer>0 && fields[i]==pointer)
                     .Select(i=>$"0x{i*8:X}").ToArray();
-                return new { address=id(row.Address),key,definitionOffsets=offsets };
+                var rolls=snapshot.Read("rolls",()=> (type.GetProperty("Values")?.GetValue(row) as IEnumerable)?.Cast<object>().Take(10).Select(x=>Convert.ToInt32(x)).ToArray());
+                return new { address=id(row.Address),key,definitionOffsets=offsets,rolls };
             })).ToArray();
             return new { count=rows.Length,strides,links,records };
         }
         var groups=new[]{"ImplicitMods","ExplicitMods","EnchantedMods","ScourgeMods","CrucibleMods"}
             .ToDictionary(k=>k,k=>snapshot.Read(k,()=>Group(k)));
         return new { info,mods=id(component.Address),groups,
+            titleProbe=snapshot.Read("title",TitleLinks),
+            rarityProbe=snapshot.Read("rarity offsets",()=>Scalar((int)component.ItemRarity)),
+            levelProbe=snapshot.Read("level offsets",()=>Scalar((int)component.ItemLevel)),
+            requiredProbe=snapshot.Read("required offsets",()=>Scalar((int)component.RequiredLevel)),
             rarity=snapshot.Read("rarity",()=>component.ItemRarity.ToString()),
             level=snapshot.Read("level",()=>component.ItemLevel) };
     }

@@ -8,7 +8,7 @@ public sealed partial class Poe1Live
     public sealed record PanelNode(string Panel, string Path, string Kind, string? Text,
         bool? Local, bool? IsVisible, float X, float Y, float Width, float Height,
         string? Slot, int? Column, int? Row, int? Columns, int? Rows, PanelItem? Item,
-        int? GridColumns=null,int? GridRows=null);
+        int? GridColumns=null,int? GridRows=null,string? MapId=null,string? MapSource=null);
     public sealed record PanelSnapshot(DateTimeOffset Time, int Width, int Height, string Status,
         int? FlagOffset, int[] FlagCandidates, int Failed, bool Limited, PanelNode[] Nodes,
         PlayerEffect[] Buffs, PlayerSkill[] Skills, string PlayerStatus, double ReadMs);
@@ -188,6 +188,7 @@ public sealed partial class Poe1Live
         var view=Value<XY>(root+Ui.Size);
         if (view.Y is >=400 and <=10000 && Math.Abs(view.Y-Ui.ReferenceHeight)<2) scale=height/view.Y;
         var nodes=new List<PanelNode>();
+        var atlasEntries=new List<(int Index,nint Address)>();
         int failed=0;
         bool limited=false;
         var queue=new Queue<PanelWork>();
@@ -268,6 +269,12 @@ public sealed partial class Poe1Live
             if (item!=null && !absolute && work.Panel is ("Stash" or "Guild Stash") &&
                 size.X is >0 and <100 && XY.Distance(size,work.ParentSize)<1)
                 pos=work.Origin;
+            if (work.Panel=="Atlas" && kind=="map" && work.Depth==2)
+            {
+                caption=null;
+                if (visible==true && size.X is >=35 and <=88 && Math.Abs(size.X-size.Y)<1)
+                    atlasEntries.Add((nodes.Count,work.Address));
+            }
             nodes.Add(new(work.Panel,path,kind,caption,local,visible,pos.X*scale,pos.Y*scale,
                 size.X*scale,size.Y*scale,work.Slot,null,null,null,null,item));
             // The dropdown owns the ordered labels even when closed. Preserve
@@ -281,7 +288,7 @@ public sealed partial class Poe1Live
             if (work.Panel=="Inventory" && path=="3")
             {
                 // Decorations inserted before the equipment block vary per session.
-                for (int j=35;j<list.Length && j<256;j++)
+                for (int j=15;j<list.Length && j<256;j++)
                     if (AddressOk(list[j]) && XY.Distance(Value<XY>(list[j]+Ui.Size),new XY(936,390))<2 &&
                         AddressOk(list[j-1]) && XY.Distance(Value<XY>(list[j-1]+Ui.Size),new XY(390,156))<2)
                     { shift=j-35; break; }
@@ -301,6 +308,7 @@ public sealed partial class Poe1Live
             }
         }
         ProjectGrids(nodes,scale);
+        ResolveAtlasNames(nodes,atlasEntries);
         if (activeAtlas!=0 && !AtlasShape(activeAtlas)) return Empty("Переключение Atlas");
         if (pages.Any(p=>Visible(p.Address)!=p.Visible)) return Empty("Переключение вкладки");
         if (player!=effectPlayer || Environment.TickCount64>=nextEffects)
