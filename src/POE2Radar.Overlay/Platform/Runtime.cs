@@ -1,4 +1,4 @@
-using Input=POE2Radar.Core.Platform.Input;
+using PlatformInput = global::POE2Radar.Core.Platform.Input;
 using POE2Radar.Core.Game;
 using POE2Radar.Overlay.Web;
 using POE2Radar.Core.Pathfinding;
@@ -18,7 +18,7 @@ public sealed record PlatformOptions
 }
 
 internal sealed record Context(Poe1Live.Frame Game,Poe1Live.PanelSnapshot Panels,Poe1Live.ScreenLabel[] Labels,
-    Func<Poe1Live.ScreenLabel,bool> Hover,Action Recover,Input Input,Poe1Settings Settings,long Now);
+    Func<Poe1Live.ScreenLabel,bool> Hover,Action Recover,PlatformInput Input,Poe1Settings Settings,long Now);
 internal interface IJob
 {
     string Status {get;}
@@ -28,7 +28,7 @@ internal interface IJob
 internal sealed class Runtime : IDisposable
 {
     readonly Queue<(int Key,IJob Job)> queue=new();
-    readonly Input input=new();
+    readonly PlatformInput input=new();
     readonly HashSet<int> pressed=[];
     uint zone;
     PlatformOptions? options;
@@ -53,13 +53,13 @@ internal sealed class Runtime : IDisposable
             var config=settings.Platform;
             bool Edge(int key)
             {
-                if(Input.Down(key)) return pressed.Add(key);
+                if(PlatformInput.Down(key)) return pressed.Add(key);
                 pressed.Remove(key);return false;
             }
             var requests=Bindings.Where(b=>Edge(b.Key)).ToArray();
-            if(!active || frame==null || Input.Down(27) || input.Aborted ||
+            if(!active || frame==null || PlatformInput.Down(27) || input.Aborted ||
                queue.Count>0 && (zone!=frame.Generation || config!=options) ||
-               Input.Down(1)||Input.Down(2)||Input.Down(18)||Input.Down(13)||Input.Down(16)||Input.Down(17))
+               PlatformInput.Down(1)||PlatformInput.Down(2)||PlatformInput.Down(18)||PlatformInput.Down(13)||PlatformInput.Down(16)||PlatformInput.Down(17))
             {
                 if(queue.Count>0||input.Aborted) Stop("Стоп · ввод, смена зоны, настроек или фокуса");
                 return;
