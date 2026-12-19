@@ -30,6 +30,7 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
         public IReadOnlyList<Pathfinding.GoalRoute> Routes { get; init; } = [];
         public Dot[] KnownExits { get; init; } = [];
         public string TileStatus { get; init; } = "";
+        public Pathfinding.ExplorationState? Exploration { get; init; }
         public Pathfinding.ExitRoute? Route { get; init; }
     }
 

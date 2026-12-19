@@ -132,7 +132,7 @@ public sealed partial class Poe1Goals
         {
             if (dot.Hp == 0 || dot.Grid is not { } p || !Inside(p)) return;
             var rule = active.FirstOrDefault(r => !r.Room && r.Tile == tile && r.Matches(dot.Path));
-            string? kind = rule?.Kind ?? Guess(dot.Path, tile);
+            string? kind = rule?.Kind ?? (allExits ? Guess(dot.Path, tile) : null);
             if (kind == null || kind == "exit" && !allExits || kind == "boss" && !bosses) return;
             var cell = Cell(p);
             string label = rule?.Label ?? (kind == "exit" ? "Выход" : "Босс") + (tile ? " ?" : "");

@@ -42,9 +42,11 @@ public sealed record Poe1Settings
     public bool Tab { get; init; } = true;
     public bool Terrain { get; init; } = true;
     public bool HideDoodads { get; init; } = true;
-    public bool ExitRoute { get; init; } = true;
-    public bool AllExits { get; init; } = true;
-    public bool ArenaHints { get; init; }
+    public bool Explore { get; init; }
+    public bool ShowVision { get; init; } = true;
+    public int ExplorePercent { get; init; } = 90;
+    public int VisionRadius { get; init; } = 45;
+    public bool IncludeGlobal { get; init; }
     public bool Bosses { get; init; } = true;
     public bool LocalRoutesOnly { get; init; }
     public bool Labels { get; init; }
@@ -89,6 +91,7 @@ public sealed record Poe1Settings
 
     public bool Valid() => Panels?.Valid() == true && Plugins?.Valid() == true && Monsters is {Count:6} &&
         new Poe1Settings().Monsters.Keys.All(k => Monsters.TryGetValue(k,out var m) && StyleValid(m,14)) &&
+        VisionRadius is >= 10 and <= 150 && ExplorePercent is >= 80 and <= 100 &&
         WallClearance is >= 0 and <= POE2Radar.Core.Pathfinding.Poe1Clearance.Limit &&
         Scale is >= .1f and <= 5 && PanelScale is >= .5f and <= 6 &&
         OffsetX is >= -1500 and <= 1500 && OffsetY is >= -1500 and <= 1500 &&

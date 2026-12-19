@@ -160,12 +160,17 @@ header a{color:var(--gold)}header{flex-wrap:wrap}
 <div class="toolbar"><h2>Маршруты зоны</h2><small id="tileStatus"></small></div>
 <div class="content">
 <div class="toolbar modes">
-<label><input type="checkbox" data-key="exitRoute">Выходы</label>
-<label><input type="checkbox" data-key="allExits">Все выходы вместо ближайшего</label>
-<label><input type="checkbox" data-key="bosses">Боссы</label>
-<label><input type="checkbox" data-key="arenaHints">Искать арену по тайлам и рельефу</label>
+<label><input type="checkbox" data-key="includeGlobal">Общие цели справочника</label>
+<label><input type="checkbox" data-key="bosses">Цели справочника типа «Босс»</label>
 </div>
-<div class="hint">При включённых «Боссах» и отсутствии тайла босса в справочнике радар предложит до трёх маршрутов «Арена ?» по именам файлов. На Lookout радар ищет доступную сторону перехода Arena. Перейдите вручную по надписи в игре. На Crater дополнительно проверяется рисунок препятствий около предполагаемого босса. Возможны ложные совпадения.</div>
+<div class="hint">Показываются сохранённые цели этой локации. Общие правила, включая waypoint и boss, можно включить отдельно.</div>
+<div class="toolbar modes"><h2>Исследование карты</h2>
+<label><input type="checkbox" data-key="explore">Построить обход</label>
+<label><input type="checkbox" data-key="showVision">Круг обзора</label></div>
+<div id="exploreRanges"></div>
+<progress id="exploreBar" value="0" max="100" style="width:100%;accent-color:var(--gold)"></progress>
+<div id="exploreStatus" class="hint"></div>
+<p class="hint">Процент считается по проходимым клеткам текущего участка внутри круга за время движения. Золотая линия ведёт к заданному покрытию. Отключение обхода сбрасывает прогресс.</p>
 <div class="toolbar modes">
 <button id="dumpMap">Скачать дамп карты</button>
 <button id="dumpBoss">Я у босса · скачать и показать тайлы</button>
@@ -177,7 +182,7 @@ header a{color:var(--gold)}header{flex-wrap:wrap}
 </div>
 <div id="targets" class="key"></div>
 <p class="hint">Для добавления комнаты включите «Комнаты .arm», нажмите внутри её границ и задайте имя. Если комнат с этим путём несколько, маршрут появится к каждой.</p>
-<p class="hint">Нажмите «Выход №1 ?», чтобы подставить тайл в форму. Знак «?» означает предположение по имени файла. Фиолетовый маркер может обозначать также портал или путевую точку.</p>
+<p class="hint">Обнаруженные переходы доступны ниже для ручного выбора тайлов.</p>
 <details><summary id="exitSummary">Тайлы у выходов</summary>
 <p class="hint">Для каждого выхода показано до пяти ближайших разных путей. Расстояния отсчитываются от выхода. Близость не гарантирует связь с дверью. Кнопка «В справочник» заполнит форму для текущей зоны. Проверьте белые кольца и нажмите «Добавить».</p>
 <div id="exitChoices"></div></details>
@@ -222,7 +227,7 @@ header a{color:var(--gold)}header{flex-wrap:wrap}
 'use strict';
 const $=id=>document.getElementById(id);
 const names={player:'Игрок',monster:'Монстры',npc:'NPC',chest:'Сундуки',transition:'Переходы',other:'Прочее'};
-const sliders={wallClearance:['Отступ от стен, кл.',0,12,1],scale:['Масштаб Tab',0.1,5,.01],offsetX:['Сдвиг X, px',-1500,1500,1],offsetY:['Сдвиг Y, px',-1500,1500,1],opacity:['Плотность слоя Tab',0,1,.01],panelScale:['Масштаб панели',.5,6,.1]};
+const sliders={explorePercent:['Покрытие, %',80,100,1],visionRadius:['Радиус обзора, кл.',10,150,1],wallClearance:['Отступ от стен, кл.',0,12,1],scale:['Масштаб Tab',0.1,5,.01],offsetX:['Сдвиг X, px',-1500,1500,1],offsetY:['Сдвиг Y, px',-1500,1500,1],opacity:['Плотность слоя Tab',0,1,.01],panelScale:['Масштаб панели',.5,6,.1]};
 let settings,frame,terrain,terrainId='',overview=false,saveTimer,revision=0,queue=Promise.resolve();
 async function get(url,options){
   const response=await fetch(url,options);
@@ -274,7 +279,7 @@ function controls(){
     el.checked=settings[el.dataset.key];
     el.onchange=()=>{settings[el.dataset.key]=el.checked;changed()};
   });
-  $('ranges').replaceChildren();
+  $('ranges').replaceChildren();$('exploreRanges').replaceChildren();
   for(const [key,[name,min,max,step]] of Object.entries(sliders)){
     const group=document.createElement('div');
     group.className='calibrate'; group.textContent=name;
@@ -291,7 +296,7 @@ function controls(){
       };
       el.onchange=()=>{el.value=settings[key]};
     }
-    $('ranges').append(group);
+    $(key==='explorePercent'||key==='visionRadius'?'exploreRanges':'ranges').append(group);
   }
   legend();
 }
@@ -647,14 +652,26 @@ const routeColor=route=>route.color||'#ffbf4c';
 const routeKey=r=>r.source+'-'+r.x+'-'+r.y;
 let focusKey='';
 $('routeFocus').onchange=paint;
+function surveyStatus(){
+  const e=frame?.exploration;
+  const pct=e?.total?100*e.visited/e.total:0;
+  $('exploreBar').value=pct;
+  const names={mapping:'Определяю доступный участок',planning:'Расчёт обхода',ready:'Маршрут готов',
+    complete:'Цель достигнута',offGrid:'Ожидание проходимой клетки',error:'Ошибка расчёта. Выключите обход и включите снова.'};
+  $('exploreStatus').textContent=e?(names[e.status]||e.status)+' · '+(Math.floor(pct*10)/10).toFixed(1)+
+    '% из '+e.goal+'% · '+e.visited+' / '+e.total+' кл. · радиус '+e.radius:
+    settings?.explore?'Ожидание карты':'Обход выключен';
+}
 function goals(){
+  surveyStatus();
   const focus=$('routeFocus'),routes=frame.routes||[];
-  const key=JSON.stringify([tileKey,routes.map(r=>[routeKey(r),r.label,r.otherSection])]);
+  const key=JSON.stringify([tileKey,!!frame.exploration,routes.map(r=>[routeKey(r),r.label,r.otherSection])]);
   if(focusKey!==key){
     const old=focus.value;
     focusKey=key;focus.length=1;
+    if(frame.exploration)focus.add(new Option('Исследование карты','survey'));
     for(const r of routes)focus.add(new Option(r.label+(r.otherSection?' · другой участок':''),routeKey(r)));
-    if(routes.some(r=>routeKey(r)===old))focus.value=old;
+    if((old==='survey'&&frame.exploration)||routes.some(r=>routeKey(r)===old))focus.value=old;
   }
   const messages={unreachable:'нет пути',planning:'поиск пути',arrived:'на месте',offGrid:'вне сетки'};
   $('targets').replaceChildren();
@@ -909,14 +926,19 @@ function paint(){
   }
   if(frame.width)drawLayers(ctx,project,w,h);
   const focus=$('routeFocus').value;
-  const route=!focus&&settings.exitRoute && !settings.allExits ? frame.route : null;
-  const visibleRoutes=(frame.routes||[]).filter(r=>(!focus||routeKey(r)===focus)&&
+  const survey=frame.exploration;
+  if(survey&&settings.showVision){
+    ctx.save();ctx.beginPath();
+    for(let i=0;i<=96;i++){
+      const angle=i*Math.PI/48;
+      ctx.lineTo(...project(frame.x+survey.radius*Math.cos(angle),frame.y+survey.radius*Math.sin(angle)));
+    }
+    ctx.fillStyle='#ffbf4c14';ctx.fill();ctx.strokeStyle='#ffbf4cbf';ctx.lineWidth=1.5;ctx.stroke();ctx.restore();
+  }
+  const drawn=(frame.routes||[]).filter(r=>(!focus||routeKey(r)===focus)&&
     (!settings.localRoutesOnly||!r.otherSection));
-  const messages={noMap:'Ожидание сетки',offGrid:'Игрок вне сетки',planning:'Поиск пути…',
-    searching:'Выходы пока не найдены',unreachable:'Нет доступного пути',arrived:'Вы у выхода'};
-  $('routeStatus').textContent=route ? (messages[route.status] || Math.round(route.distance)+' клеток · найдено выходов '+route.exits)
-    :focus&&!visibleRoutes.length?'Другой участок · маршрут скрыт':'Маршрутов: '+visibleRoutes.filter(r=>r.points.length).length;
-  const drawn=[route,...visibleRoutes];
+  if(survey&&(!focus||focus==='survey'))drawn.push({...survey,label:'Обход '+survey.goal+'%',source:'survey'});
+  $('routeStatus').textContent='Маршрутов: '+drawn.filter(r=>r.points.length).length;
   for(const route of drawn){
     if(!route?.points.length)continue;
     ctx.beginPath();
@@ -925,6 +947,21 @@ function paint(){
     ctx.lineJoin='round';ctx.lineCap='round';
     ctx.lineWidth=5;ctx.strokeStyle='#100e0acc';ctx.stroke();
     ctx.lineWidth=2.5;ctx.strokeStyle=routeColor(route);ctx.stroke();
+    if(route.source==='survey'){
+      let prev=project(frame.x,frame.y),skip=24;
+      for(const p of route.points.slice(1)){
+        const next=project(p.x+.5,p.y+.5),dx=next[0]-prev[0],dy=next[1]-prev[1],len=Math.hypot(dx,dy);
+        while(skip<len){
+          const px=prev[0]+dx*skip/len,py=prev[1]+dy*skip/len;
+          if(px>=0&&py>=0&&px<w&&py<h){
+            ctx.save();ctx.translate(px,py);ctx.rotate(Math.atan2(dy,dx));ctx.beginPath();
+            ctx.moveTo(-5,-4);ctx.lineTo(2,0);ctx.lineTo(-5,4);ctx.stroke();ctx.restore();
+          }
+          skip+=100;
+        }
+        skip-=len;prev=next;
+      }
+    }
     const end=route.points.at(-1);
     const [px,py]=project(end.x+.5,end.y+.5);
     ctx.beginPath();ctx.arc(px,py,10,0,Math.PI*2);ctx.stroke();
@@ -1005,7 +1042,7 @@ async function poll(){
     }
   }catch{
     $('connection').textContent='Нет связи';$('connection').classList.add('off');
-    $('empty').textContent='Нет связи с радаром';frame=null;list();paint();
+    $('empty').textContent='Нет связи с радаром';frame=null;surveyStatus();list();paint();
   }finally{setTimeout(poll,700)}
 }
 for(const [key,name] of Object.entries(names))if(key!=='player')$('kind').add(new Option(name,key));

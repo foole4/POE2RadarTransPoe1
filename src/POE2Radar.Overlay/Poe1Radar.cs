@@ -90,7 +90,9 @@ internal static class Poe1Radar
                 string sampleInfo = "", lastInput = "";
                 string lastGoals = "";
                 bool visible = false;
-                var router = new POE2Radar.Core.Pathfinding.Poe1ExitRouter();
+                using var explorer = new POE2Radar.Core.Pathfinding.Poe1Exploration();
+                IReadOnlyList<POE2Radar.Core.Pathfinding.GoalRule>? previousRules = null;
+                POE2Radar.Core.Pathfinding.GoalRule[] localRules = [];
                 var goals = new POE2Radar.Core.Pathfinding.Poe1Goals();
                 var toggle = new Poe1MapToggle();
                 long nextFrame = 0;
@@ -128,13 +130,22 @@ internal static class Poe1Radar
                     }
                     var settings = site.Settings;
                     if (frame != null)
+                    {
+                        var rules = site.Goals;
+                        if (!ReferenceEquals(rules, previousRules))
+                        {
+                            previousRules = rules;
+                            localRules = rules.Where(r => r.Zone != "*").ToArray();
+                        }
                         frame = frame with
                         {
-                            Route = settings.ExitRoute && !settings.AllExits ? router.Update(frame, wallClearance: settings.WallClearance) : null,
-                            Routes = goals.Update(frame, settings.ExitRoute && settings.AllExits,
-                                settings.Bosses, site.Goals, arenaHints: settings.ArenaHints, wallClearance: settings.WallClearance),
+                            Exploration = explorer.Update(frame, settings.Explore, settings.ExplorePercent,
+                                settings.VisionRadius, settings.WallClearance),
+                            Routes = goals.Update(frame, false, settings.Bosses,
+                                settings.IncludeGlobal ? rules : localRules, wallClearance: settings.WallClearance),
                             KnownExits = goals.Exits
                         };
+                    }
                     bool tracked = active && window.TrackGameWindow(hwnd);
                     plugins.UpdatePanels(live,now,frame?.Generation,tracked,window.Width,window.Height,settings.Panels);
                     site.Panels = plugins.Panels;
@@ -167,7 +178,7 @@ internal static class Poe1Radar
                             $"{frame.Code} grid={frame.Grid} tree=+0x{frame.TreeOffset:X} objects={frame.Objects.Count} " +
                             $"located={frame.Objects.Count(o => o.Grid != null)} gridVector=+0x{frame.GridOffset:X} " +
                             $"terrain={frame.Map?.Width ?? 0}x{frame.Map?.Height ?? 0} {live.Diagnostics} " +
-                            $"route={frame.Route?.Status ?? "off"} exits={frame.Route?.Exits ?? 0} length={frame.Route?.Distance:F1} " +
+                            $"explore={frame.Exploration?.Status ?? "off"} exits={frame.KnownExits.Length} " +
                             $"items={frame.Objects.Count(o=>o.Item!=null)} bases={frame.Objects.Count(o=>o.Item?.BaseName!=null)} icons={frame.Objects.Count(o=>o.Item?.Icon!=null)} labels={plugins.Status}{sampleInfo} hp={frame.Objects.Count(o=>o.Hp!=null)} rarity={frame.Objects.Count(o=>o.Rarity!=null)} dead={frame.Objects.Count(o=>o.Hp==0)} tiles={frame.TileStatus} goals={frame.Routes.Count} ready={frame.Routes.Count(r => r.Points.Length > 0)}");
                         if (frame == null)
                         {
@@ -298,10 +309,11 @@ internal static class Poe1Radar
                     }
                 }
             }
-            void DrawRoute(POE2Radar.Core.Pathfinding.PathCell[] points, Color4 color, string label)
+            void DrawRoute(POE2Radar.Core.Pathfinding.PathCell[] points, Color4 color, string label, bool arrows = false)
             {
                 if (points.Length == 0) return;
                 var previousPoint = center;
+                float arrowOffset = 24;
                 rt.PushAxisAlignedClip(bounds, AntialiasMode.Aliased);
                 try
                 {
@@ -312,6 +324,23 @@ internal static class Poe1Radar
                         rt.DrawLine(previousPoint, pixel, brush, 5f);
                         brush.Color = color;
                         rt.DrawLine(previousPoint, pixel, brush, 2.5f);
+                        if (arrows)
+                        {
+                            float distance = XY.Distance(previousPoint,pixel);
+                            if (distance > 0)
+                            {
+                                var forward = (pixel-previousPoint)/distance;
+                                var side = new XY(-forward.Y,forward.X)*4;
+                                while (arrowOffset < distance)
+                                {
+                                    var tip = previousPoint + forward*arrowOffset;
+                                    rt.DrawLine(tip-forward*7+side,tip,brush,2f);
+                                    rt.DrawLine(tip-forward*7-side,tip,brush,2f);
+                                    arrowOffset += 100;
+                                }
+                                arrowOffset -= distance;
+                            }
+                        }
                         previousPoint = pixel;
                     }
                     brush.Color = color;
@@ -321,7 +350,27 @@ internal static class Poe1Radar
                 }
                 finally { rt.PopAxisAlignedClip(); }
             }
-            if (f.Route != null) DrawRoute(f.Route.Points, Gold, "Exit");
+            if (f.Exploration is { } survey)
+            {
+                if (settings.ShowVision)
+                {
+                    rt.PushAxisAlignedClip(bounds, AntialiasMode.Aliased);
+                    try
+                    {
+                        brush.Color = new Color4(1f,.76f,.25f,.8f);
+                        var edge = XY.Transform(f.Grid + new XY(survey.Radius,0),transform);
+                        for (int i = 1; i <= 80; i++)
+                        {
+                            float angle = MathF.Tau*i/80;
+                            var next = XY.Transform(f.Grid + new XY(MathF.Cos(angle),MathF.Sin(angle))*survey.Radius,transform);
+                            rt.DrawLine(edge,next,brush,1.5f);
+                            edge = next;
+                        }
+                    }
+                    finally { rt.PopAxisAlignedClip(); }
+                }
+                DrawRoute(survey.Points,Gold,$"Обход {survey.Goal}%",true);
+            }
             foreach (var goal in f.Routes)
             {
                 if (goal.OtherSection && settings.LocalRoutesOnly) continue;
@@ -363,17 +412,10 @@ internal static class Poe1Radar
             string count = f.TreeOffset == 0 ? "searching" : $"{shown.Count(o => o.Grid != null)}/{shown.Count}";
             Label($"Grid {geometry}  |  Plotted/total {count}", 428, Mint);
             int y = 450;
-            if (f.Route is { } result)
+            if (f.Exploration is { } progress)
             {
-                Label(result.Status switch
-                {
-                    "ready" => $"Exit: {result.Distance:F0} cells  |  Found: {result.Exits}",
-                    "arrived" => "At exit",
-                    "planning" => "Finding shortest route...",
-                    "unreachable" => "No reachable exit",
-                    "searching" => "No exit discovered",
-                    _ => "Waiting for walkable grid"
-                }, y, Gold);
+                var pct = progress.Total == 0 ? 0 : 100d*progress.Visited/progress.Total;
+                Label($"Explore {pct:F1}% / {progress.Goal}%  |  {progress.Status}", y, Gold);
                 y += 18;
             }
             else if (f.Routes.Count > 0)

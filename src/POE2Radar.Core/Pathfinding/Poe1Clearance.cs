@@ -14,7 +14,7 @@ public sealed class Poe1Clearance
     readonly byte[] squared;
     readonly byte[]?[] rows;
 
-    Poe1Clearance(Poe2Live.TerrainData map)
+    internal Poe1Clearance(Poe2Live.TerrainData map)
     {
         this.map = map;
         squared = new byte[map.Walkable.Length];

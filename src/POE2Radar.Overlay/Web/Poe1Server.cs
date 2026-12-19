@@ -1,7 +1,6 @@
 using System.Net;
 using System.Text.Json;
 using POE2Radar.Core.Game;
-using Poe1Goals = POE2Radar.Core.Pathfinding.Poe1Goals;
 using XY = System.Numerics.Vector2;
 
 namespace POE2Radar.Overlay.Web;
@@ -169,7 +168,7 @@ public sealed class Poe1Server : IDisposable
                 Send(new
                 {
                     session, view.Status, view.MapOpen, frame?.Code, frame?.Name, frame?.Generation, frame?.Route,
-                    frame?.Routes, rooms = frame?.Rooms, frame?.TileStatus, tileCount = frame?.Tiles.Count,
+                    frame?.Routes, frame?.Exploration, rooms = frame?.Rooms, frame?.TileStatus, tileCount = frame?.Tiles.Count,
                     x = frame?.Grid.X, y = frame?.Grid.Y, width = frame?.Map?.Width, height = frame?.Map?.Height,
                     tree = frame?.TreeOffset, gridVector = frame?.GridOffset,
                     exits = frame?.KnownExits.Select(d => new { d.Path, x = d.Grid?.X, y = d.Grid?.Y }),
@@ -203,7 +202,7 @@ public sealed class Poe1Server : IDisposable
                         clusters = frame.Tiles.Select(d => new { d.Path, x = d.Grid?.X, y = d.Grid?.Y,
                             parts = d.Parts?.Select(p => new { x = p.X, y = p.Y }) }) },
                     experimentalRoomsInTiles = frame.Rooms,
-                    arenaCandidates = Poe1Goals.ArenaCandidates(frame.Tiles).Select(Location),
+                    frame.Exploration,
                     knownExits = frame.KnownExits.Select(Location), frame.Route, frame.Routes,
                     observedObjects = frame.Objects.Select(d => new { d.Path, x = d.Grid?.X, y = d.Grid?.Y,
                         d.Rarity, d.Hp, d.MaxHp })
