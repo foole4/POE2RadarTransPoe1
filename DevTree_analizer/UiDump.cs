@@ -21,17 +21,28 @@ public partial class DevPlugin
     private Task<string> _dumpWrite;
     private string _dumpStatus = "";
     private bool _includeAllText;
+    private bool _panelDump, _panelFrames;
+    private string _panelError = "";
 
     private void DrawUiDumpButton()
     {
+        ImGui.Checkbox("Outline visible inventory and stash items", ref _panelFrames);
+        if (_panelError.Length > 0) ImGui.TextUnformatted(_panelError);
         if (_dumpDue == 0 && _dumpWrite == null)
         {
             if (ImGui.Button("Save UI dump (3s)"))
             {
+                _panelDump = false;
                 _dumpDue = Environment.TickCount64 + 3000;
                 _dumpStatus = "";
             }
             ImGui.SameLine();
+            if (ImGui.Button("Save panels & skills (3s)"))
+            {
+                _panelDump = true;
+                _dumpDue = Environment.TickCount64 + 3000;
+                _dumpStatus = "";
+            }
             ImGui.Checkbox("Include other UI text (may include chat)", ref _includeAllText);
         }
         else if (_dumpDue != 0)
@@ -57,8 +68,9 @@ public partial class DevPlugin
             }
             if (_dumpDue == 0 || Environment.TickCount64 < _dumpDue) return;
             _dumpDue = 0;
-            var data = CaptureUiDump();
-            _dumpWrite = Task.Run(() => WriteUiDump(data));
+            var data = _panelDump ? CapturePanels() : CaptureUiDump();
+            var prefix = _panelDump ? "panels" : "ui";
+            _dumpWrite = Task.Run(() => WriteUiDump(data, prefix));
         }
         catch (Exception e) { _dumpStatus = "UI dump failed: " + e.Message; }
     }
@@ -66,7 +78,7 @@ public partial class DevPlugin
     [DllImport("shell32.dll", ExactSpelling = true)]
     private static extern int SHGetKnownFolderPath(in Guid folder, uint flags, IntPtr token, out IntPtr path);
 
-    private static string WriteUiDump(object data)
+    private static string WriteUiDump(object data, string prefix)
     {
         var downloads = new Guid("374DE290-123F-4565-9164-39C4925E467B");
         var hr = SHGetKnownFolderPath(in downloads, 0, IntPtr.Zero, out var ptr);
@@ -80,7 +92,7 @@ public partial class DevPlugin
         finally { Marshal.FreeCoTaskMem(ptr); }
 
         Directory.CreateDirectory(directory);
-        var file = Path.Combine(directory, $"poe1-exileapi-ui-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}-{Guid.NewGuid():N}.json");
+        var file = Path.Combine(directory, $"poe1-exileapi-{prefix}-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}-{Guid.NewGuid():N}.json");
         var json = JsonSerializer.SerializeToUtf8Bytes(data, new JsonSerializerOptions
         {
             WriteIndented = true,

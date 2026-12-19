@@ -31,6 +31,12 @@ input[type=search]{font:inherit;border-radius:5px;border:1px solid #604f3a;paddi
 <p>Каждый клик ждёт подтверждения наведения. Не двигайте мышь во время серии.
 Счётчик показывает отправленные клики. Поднятие предмета зависит также от расстояния и отклика игры.</p>
 <p>F6 — по одному клику на каждую видимую подпись лута. F7 — один клик по ближайшей к курсору подписи объекта. Повторное нажатие или Esc останавливает очередь. Работает при закрытой карте и включённых рамках соответствующей группы. Закройте меню и инвентарь перед нажатием.</p></section>
+<section>
+<h2>Персонаж и панели · снимок</h2>
+<p>Выберите JSON из DevTree → Save panels &amp; skills. Файл читается в браузере и не отправляется на сервер. Состояние в момент записи, без автообновления.</p>
+<input id="panelFile" type="file" accept=".json">
+<p id="panelTime"></p><div id="panelReport" style="overflow-wrap:anywhere"></div>
+</section>
 <section><h2>Загруженные объекты зоны</h2>
 <p>Лут, переходы, Waypoint, NPC и сундуки видны здесь и без экранной подписи. X и Y указаны в клетках карты. Справочное имя относится к типу предмета, точное имя редкого предмета зависит от его свойств.</p>
 <input type="search" id="search" placeholder="Имя, Metadata или Art/2DItems/…" aria-label="Поиск предмета">
@@ -41,6 +47,41 @@ input[type=search]{font:inherit;border-radius:5px;border:1px solid #604f3a;paddi
 <div id="outside"></div></details></section>
 <script>
 const $=id=>document.getElementById(id);
+$('panelFile').onchange=async function(){
+  const file=this.files[0], target=$('panelReport');
+  target.replaceChildren();
+  $('panelTime').textContent='';
+  if(!file)return;
+  try{
+    if(file.size>32*1024*1024)throw Error();
+    const d=JSON.parse(await file.text());
+    if(d.schema!=='poe1-panels/1')throw Error();
+    const name=i=>i?.name||i?.path?.split('/').pop()||'—';
+    const gem=i=>name(i)+(i?.gem?.Level!=null?' ур. '+i.gem.Level:'');
+    function group(title,rows,format){
+      const box=document.createElement('details'),head=document.createElement('summary');
+      head.textContent=title+' · '+(rows?.length??'нет данных');
+      box.append(head);target.append(box);
+      for(const r of rows||[]){
+        const line=document.createElement('div');
+        line.style.cssText='padding:6px 10px;border-bottom:1px solid #403529;white-space:pre-line';
+        line.textContent=r==null?'Не прочитано':format(r);
+        box.append(line);
+      }
+    }
+    $('panelTime').textContent=new Date(d.started).toLocaleString()+(d.truncated?' · часть записей пропущена из-за лимита':'')+' · ошибок чтения '+(d.errors?.length??0);
+    group('Эффекты',d.buffs,b=>[b.DisplayName||b.Name,'Charges '+(b.Charges??'—'),'BuffCharges '+(b.BuffCharges??'—'),'Стаков '+(b.BuffStacks??'—'),'Таймер '+(b.Timer??'—')].join(' · '));
+    group('Умения',d.skills,s=>[s.Name||s.InternalName||s.Id,s.IsOnSkillBar?'Слот '+s.SkillSlotIndex:'',s.IsOnCooldown?'Перезарядка':'','Применений '+(s.RemainingUses??'—'),'Стоимость '+(s.Cost??'—')].filter(Boolean).join(' · '));
+    group('Открытые слоты и панели',d.grids,g=>[g.panel,...(g.cells||[]).map(c=>gem(c?.item)+' ['+(c?.cell?.InventPosX??'?')+', '+(c?.cell?.InventPosY??'?')+']')].join('\n'));
+    for(const [title,tabs,info] of [['Stash',d.tabs,d.stash],['Guild Stash',d.guildTabs,d.guild]])
+      group(title,tabs,t=>[t.VisibleIndex,t.Name,t.TabType,info?.IsVisible&&t.VisibleIndex!=null&&info.IndexVisibleStash===t.VisibleIndex?'открыта':''].filter(v=>v!==null&&v!=='').join(' · '));
+    for(const [title,rows] of [['Предметы персонажа и хранилища',d.inventories],['Гильдия',d.guildInventories],['NPC',d.npcInventories]])
+      group(title,rows,h=>[ [h.holder?.Id,h.inventory?.InventSlot,h.inventory?.InventType,h.items==null?'нет данных':h.items.length+' предм.'].join(' · '),
+        ...(h.items||[]).map(i=>[gem(i?.item),...(i?.gems||[]).map(g=>'гнездо '+g?.socket+' — '+gem(g?.item))].join(' · '))].join('\n'));
+    group('Диалоги и награды',d.panels?.filter(p=>p?.panel?.IsVisible&&['NPC','Rewards'].includes(p.name)),p=>[p.name,...p.children.map(c=>c.text||(c.item?gem(c.item):'')).filter(Boolean)].join('\n'));
+    group('Ошибки чтения',d.errors,String);
+  }catch{target.replaceChildren();$('panelTime').textContent='Нужен файл poe1-exileapi-panels-*.json до 32 МБ.'}
+};
 let options,version=0,pending=Promise.resolve(),timer;
 function save(){
   const v=++version;
