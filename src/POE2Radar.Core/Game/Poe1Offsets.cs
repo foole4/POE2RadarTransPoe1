@@ -1,0 +1,23 @@
+namespace POE2Radar.Core.Game;
+
+/// <summary>Steam x64. Relative offsets only. UI links observed in one client session.</summary>
+public static class Poe1Offsets
+{
+    public const int Slot = 0x46421C0, Current = 0x10, Area = 0x218, Info = 0xC0, Character = 0x980;
+
+    public static class Ui
+    {
+        public const int InGameUi = 0x290, AlternateUi = 0xBE8, Hover = 0x840;
+        public const int Ground = 0x728, HoveredLabel = 0x500;
+        public const int GroundChildIndex = 6;
+        public const int GroupCount = 2;
+        // Candidate layout of visible rows. Accept only when the element and
+        // numeric owner also exist in the current UI tree and entity map.
+        public const int GroupStride = 72, LabelStride = 32, EntityId = 28;
+        public const int VisibleBit = 0x800;
+        public const float ReferenceHeight = 1600;
+        public const string WorldItem = "Metadata/MiscellaneousObjects/WorldItem";
+        // Legacy candidates are not verified offsets for the current client.
+        internal static readonly int[] TextCandidates = [0x2F8, 0x358, 0x308, 0x388];
+    }
+}

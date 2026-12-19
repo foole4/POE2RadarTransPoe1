@@ -191,7 +191,7 @@ function resolvePoint(data,point){
  for(const l of data.labels)if(!candidates.some(c=>c.address===l.element))include(l.element,l,'Label')
  candidates.sort((a,b)=>(a.box.width*a.box.height-b.box.width*b.box.height)||b.chain.length-a.chain.length)
  return {point,sizeOK,boxes:data.ui.nodes.filter(n=>n.box).length,hit:candidates[0]||null,candidates,
-         clickUi:data.ui,clickEntities:data.entities,clickLabels:data.labels,comparison:data.comparison,utc:data.utc,state:data.roots.state,generation:data.generation,pid:data.pid}
+         groundUi:data.groundUi,clickUi:data.ui,clickEntities:data.entities,clickLabels:data.labels,comparison:data.comparison,utc:data.utc,state:data.roots.state,generation:data.generation,pid:data.pid}
 }
 function describePick(){
  const out=$('result')
@@ -216,6 +216,7 @@ function inspectBranch(){
        for(const a of hit.chain.slice(0,-1))if(nodes.has(a))record(c,'Click/Parents/'+a,nodes.get(a))
      })
    }
+   if(picked.groundUi)item(b,"Click/Ground","PoE1 · контейнер подписей",picked.groundUi,c=>fields(c,"Click/Ground",picked.groundUi))
    if(picked.clickUi){
      const ui=picked.clickUi, matches=ui.textMatches||[]
      add(b,'small',ui.targets?.length?'Ищем «'+ui.targets.join('», «')+'»'+

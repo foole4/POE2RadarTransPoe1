@@ -8,7 +8,8 @@ namespace POE2Radar.Core.Game;
 public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
 {
     public delegate int ReadMemory(nint address, Span<byte> buffer);
-    public const int Slot = 0x46421C0, Current = 0x10, Area = 0x218, Info = 0xC0, Character = 0x980;
+    public const int Slot = Poe1Offsets.Slot, Current = Poe1Offsets.Current, Area = Poe1Offsets.Area,
+        Info = Poe1Offsets.Info, Character = Poe1Offsets.Character;
     public sealed record Dot(string Path, XY? Grid)
     {
         internal nint Address { get; init; }

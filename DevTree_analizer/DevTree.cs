@@ -149,7 +149,6 @@ public partial class DevPlugin : BaseSettingsPlugin<DevSetting>
 
     public override void OnPluginDestroyForHotReload()
     {
-        CloseFeed();
         ClearCollections();
         base.OnPluginDestroyForHotReload();
     }
@@ -170,7 +169,6 @@ public partial class DevPlugin : BaseSettingsPlugin<DevSetting>
 
     public override void AreaChange(AreaInstance area)
     {
-        CloseFeed();
         ClearCollections();
         InitObjects();
     }
@@ -232,7 +230,6 @@ public partial class DevPlugin : BaseSettingsPlugin<DevSetting>
 
     public override void Render()
     {
-        StreamLabels();
         PollUiDump();
         _customDisplayCodeStringCache.Clear();
         _customDisplayCache.Clear();
@@ -292,7 +289,6 @@ public partial class DevPlugin : BaseSettingsPlugin<DevSetting>
             Settings.ToggleWindowState = _windowState;
         }
 
-        DrawLabelFeed();
         DrawUiDumpButton();
 
         if (ImGui.Button("Reload")) InitObjects();

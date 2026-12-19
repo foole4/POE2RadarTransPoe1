@@ -82,12 +82,46 @@ public sealed partial class Poe1Live
                 treeOffset = Hex(frame.TreeOffset), gridOffset = Hex(frame.GridOffset),
                 mapWidth = frame.Map?.Width, mapHeight = frame.Map?.Height, frame.TileStatus, labelList
             },
-            entities, ui, comparison,
+            entities, ui, comparison, groundUi = InspectGroundAnchors(state,inspecting),
             tiles = frame.Tiles.Select(t => new { t.Path, gridX = t.Grid?.X, gridY = t.Grid?.Y,
                 parts = t.Parts?.Select(p => new { p.X, p.Y }).ToArray() }).ToArray(),
             labels = labels.Select(l => new { element = Hex(l.Element), entity = Hex(l.Entity),
                 l.Text, l.Path, l.Loot, l.Source, l.X, l.Y, l.Width, l.Height }).ToArray()
         };
+    }
+
+    // Include the known anchors even if the generic UI self-pointer probe failed.
+    object InspectGroundAnchors(nint state,bool inspecting)
+    {
+        var links = new List<object>();
+        var visited = new HashSet<nint>();
+        var fields = new List<object>();
+        void Capture(string name,nint address,int length)
+        {
+            if (!inspecting || address==0 || !visited.Add(address)) return;
+            var data = new byte[length];
+            int bytes = ReadPrefix(address,data);
+            fields.Add(new { name, address=Hex(address), bytes, hex=Convert.ToHexString(data,0,bytes) });
+        }
+        var cursorElement = Ptr(state+Poe1Offsets.Ui.Hover);
+        foreach (int root in UiRoots)
+        {
+            var ingame = Ptr(state+root);
+            var ground = Ptr(ingame+Poe1Offsets.Ui.Ground);
+            var hovered = Ptr(ground+Poe1Offsets.Ui.HoveredLabel);
+            bool matched = hovered!=0 && hovered==cursorElement;
+            links.Add(new { root=Hex(root), inGameUi=Hex(ingame), ground=Hex(ground),
+                hover=Hex(cursorElement), hoveredLabel=Hex(hovered), matched });
+            Capture("InGameUi",ingame,0x400);
+            Capture("Ground",ground,0x800);
+            if (matched) Capture("HoveredLabel",hovered,0x500);
+        }
+        if (groundTree is { } tree)
+        {
+            Capture("Normal",tree.Normal,0x400);
+            Capture("Hovered",tree.Hovered,0x400);
+        }
+        return new { status=GroundStatus, links, fields };
     }
 
     // Changes between clicks are leads, never an assertion of hover or visibility.

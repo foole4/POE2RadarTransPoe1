@@ -7,7 +7,6 @@ public sealed record Poe1PluginOptions
 {
     public bool TestFrame { get; init; }
     public bool Hotkeys { get; init; }
-    public bool ExileApi { get; init; }
     public int LootIntervalMs { get; init; } = 100;
     public Poe1Style Signs { get; init; } = new("#50E6C0",2,false);
     public Poe1Style Loot { get; init; } = new("#FFBF4C",2,false);

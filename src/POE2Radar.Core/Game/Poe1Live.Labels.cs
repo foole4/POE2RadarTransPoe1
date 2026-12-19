@@ -1,3 +1,4 @@
+using Ui = POE2Radar.Core.Game.Poe1Offsets.Ui;
 using XY = System.Numerics.Vector2;
 
 namespace POE2Radar.Core.Game;
@@ -11,18 +12,20 @@ public sealed partial class Poe1Live
         public string? Text { get; init; }
         public string Source { get; init; } = "UI";
     }
-    public long LabelState => Ptr(Ptr(Ptr(moduleBase + Slot) + Current));
+    private nint LabelState => Ptr(Ptr(Ptr(moduleBase + Slot) + Current));
 
-    public bool IsLabelOwner(long address, string path) =>
-        entityPaths.TryGetValue((nint)address,out var known) && known == path;
-
-    // Recheck the live game rather than trusting an external frame for input.
     public bool IsCurrentHover(ScreenLabel label)
     {
-        var state = (nint)LabelState;
-        return state != 0 && zone.Area != 0 && Ptr(state + Area) == zone.Area &&
-            Ptr(state + 0x840) == label.Element && IsLabelOwner(label.Entity,label.Path) &&
-            Metadata((nint)label.Entity) == label.Path;
+        var state = LabelState;
+        if (state == 0 || zone.Area == 0 || Ptr(state+Area) != zone.Area || label.Element == 0 ||
+            Ptr(state+Ui.Hover) != label.Element || !entityPaths.TryGetValue((nint)label.Entity,out var path) ||
+            path != label.Path || Metadata((nint)label.Entity) != path) return false;
+        foreach (int offset in UiRoots)
+        {
+            var ground = Ptr(Ptr(state+offset)+Ui.Ground);
+            if (ground != 0 && Ptr(ground+Ui.HoveredLabel) == label.Element) return true;
+        }
+        return false;
     }
 
     public string LabelStatus { get; private set; } = "Ожидание";
@@ -32,7 +35,7 @@ public sealed partial class Poe1Live
     readonly record struct LabelList(int Ui, int Root, int Head, int Element, int Entity, bool Vector = false);
     string labelSearch = "";
     LabelList? labelList;
-    void ResetLabels() { labelList = null; nextLabels = 0; labelSearch = ""; }
+    void ResetLabels() { ResetGround(); labelList = null; nextLabels = 0; labelSearch = ""; }
 
     nint Head(nint state, LabelList list)
     {
@@ -43,7 +46,7 @@ public sealed partial class Poe1Live
     // Read only text on linked UI elements. Reject invalid inline/heap strings.
     string? LabelText(nint element)
     {
-        foreach (int offset in new[] { 0x2F8, 0x358, 0x308, 0x388 })
+        foreach (int offset in Ui.TextCandidates)
         {
             var field = element + offset;
             long length = Value<long>(field + 16), capacity = Value<long>(field + 24);
@@ -73,7 +76,7 @@ public sealed partial class Poe1Live
     bool VisibleRow(nint node, out nint owner, out nint element)
     {
         owner = element = 0;
-        var id = Value<uint>(node+28);
+        var id = Value<uint>(node+Ui.EntityId);
         if (!entityIds.TryGetValue(id,out owner) || !entityPaths.ContainsKey(owner)) return false;
         element = Ptr(node);
         return element != 0 && (Ptr(element+8)==element || Ptr(element+0x28)==element);
@@ -92,12 +95,12 @@ public sealed partial class Poe1Live
         int vectorBudget = 1400;
         LabelList? visible = null;
         Span<byte> roots = stackalloc byte[0xC00];
-        Span<byte> fields = stackalloc byte[0x380];
+        Span<byte> fields = stackalloc byte[0x580];
         Span<byte> row = stackalloc byte[48];
         var visited = new HashSet<nint>();
         // The UI directory may be embedded in the game state. Try its direct
         // entries as well as pointer tables. A partial page must not reject a table.
-        var candidates = new List<int> { -1, 0x8F0, 0x7E8, 0x900, 0x918, 0x520, 0x308 };
+        var candidates = new List<int> { Ui.InGameUi, Ui.AlternateUi, -1, 0x8F0, 0x7E8, 0x900, 0x918, 0x520, 0x308 };
         for (int offset = 0x700; offset <= 0xA00; offset += 8)
             if (!candidates.Contains(offset)) candidates.Add(offset);
         foreach (var ui in candidates)
@@ -166,14 +169,20 @@ public sealed partial class Poe1Live
         return visible;
     }
 
-    public ScreenLabel[] ReadLabels(long now, int width, int height)
+    public ScreenLabel[] ReadLabels(long now, int width, int height, XY? cursor = null)
     {
-        var state = Ptr(Ptr(Ptr(moduleBase + Slot) + Current));
+        var state = LabelState;
         if (width <= 0 || height <= 0 || state == 0 || zone.Area == 0 ||
             Ptr(state + Area) != zone.Area || entityPaths.Count == 0)
         {
             LabelStatus = "Ожидание объектов зоны";
             return [];
+        }
+        var direct = GroundLabels(state,width,height,cursor,now);
+        if (direct != null)
+        {
+            LabelStatus = GroundStatus;
+            return ReadArea() == zone.Area ? direct : [];
         }
         if (labelList == null && now >= nextLabels)
         {
@@ -182,7 +191,7 @@ public sealed partial class Poe1Live
         }
         if (labelList is not { } list)
         {
-            LabelStatus = "Список надписей не найден · " + labelSearch;
+            LabelStatus = GroundStatus + " · резервный поиск: " + labelSearch;
             return [];
         }
         var head = Head(state, list);
@@ -215,14 +224,14 @@ public sealed partial class Poe1Live
                      !TryBox(element, width, height, 0x140, out pos, out size)) continue;
             if (Metadata(entity) != path || Ptr(node+list.Element) != element) continue;
             if (list.Vector && (!VisibleRow(node,out var current,out _) || current!=entity)) continue;
-            bool loot = path.Contains("WorldItem", StringComparison.OrdinalIgnoreCase);
+            bool loot = path.Equals(Ui.WorldItem, StringComparison.OrdinalIgnoreCase);
             result.Add(new(path, loot, pos.X, pos.Y, size.X, size.Y)
             {
                 Entity = entity, Element = element, Text = LabelText(element), Source = list.Vector ? "UI-ID" : "UI"
             });
         }
         if (head == 0 || (linked == 0 && now >= nextLabels)) labelList = null;
-        LabelStatus = $"{(list.Vector ? "UI-ID" : "UI")} {(list.Ui < 0 ? "state" : $"+{list.Ui:X}")}/{list.Root:X}/{list.Head:X} · пара {list.Element:X}/{list.Entity:X} · записей {seen.Count} · связанных {linked} · видимых {result.Count}";
+        LabelStatus = GroundStatus + " · " + $"{(list.Vector ? "UI-ID" : "UI")} {(list.Ui < 0 ? "state" : $"+{list.Ui:X}")}/{list.Root:X}/{list.Head:X} · пара {list.Element:X}/{list.Entity:X} · записей {seen.Count} · связанных {linked} · видимых {result.Count}";
         return ReadArea() == zone.Area && Head(state,list) == head ? result.ToArray() : [];
     }
 
@@ -239,7 +248,7 @@ public sealed partial class Poe1Live
         {
             if (read(element, data) != data.Length || BitConverter.ToInt64(data[(modern ? 8 : 0x28)..]) != element) return false;
             uint flags = BitConverter.ToUInt32(data[(modern ? 0x168 : parentOffset+8)..]);
-            if ((flags & 0x800) == 0) return false;
+            if ((flags & Ui.VisibleBit) == 0) return false;
             float mul = BitConverter.ToSingle(data[(modern ? 0x118 : 0xD8)..]);
             if (!(mul is > 0 and <= 10)) return false;
             XY scale = data[modern ? 0x172 : 0xB0] switch { 1 => new XY(sx), 2 => new XY(sy), 3 => new XY(sx,sy), _ => XY.One };

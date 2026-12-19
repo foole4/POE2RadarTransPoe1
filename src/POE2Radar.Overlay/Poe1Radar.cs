@@ -75,7 +75,7 @@ internal static class Poe1Radar
                 catch (Exception e) { Report(e.Message); }
             }
             using var window = OverlayWindow.Create();
-            using var plugins = new Poe1Plugins();
+            var plugins = new Poe1Plugins();
             var input = new Poe1LabelInput();
             using var panel = new Panel(window, args.Contains("--top-down"), plugins);
             using var stop = new CancellationTokenSource();
@@ -104,7 +104,7 @@ internal static class Poe1Radar
                     if (toggle.Update(active, Down(9), Down(0x77), Down(0x12) || Down(0x11) || Down(0x10)))
                         nextFrame = 0;
                     if (now < nextFrame && visible == active) { Thread.Sleep(2); continue; }
-                    nextFrame = now + (active ? (site.Settings.Plugins.ExileApi ? 16 : 55) : 400);
+                    nextFrame = now + (active ? (site.Settings.Plugins.Hotkeys ? 16 : 55) : 400);
                     var sampleStart = Stopwatch.GetTimestamp();
                     var frame = live.Sample(now);
                     if (active)
@@ -136,9 +136,9 @@ internal static class Poe1Radar
                             KnownExits = goals.Exits
                         };
                     bool tracked = active && window.TrackGameWindow(hwnd);
-                    plugins.Update(live, now, frame?.Generation, tracked && frame != null, window.Width, window.Height, settings.Plugins);
+                    plugins.Update(live, now, frame?.Generation, tracked && frame != null, window.Width, window.Height, settings.Plugins, window.OriginX, window.OriginY);
                     input.Tick(hwnd,tracked && !toggle.Open,frame?.Generation,Environment.TickCount64,
-                        window.OriginX,window.OriginY,window.Width,window.Height,plugins.Labels,settings.Plugins,plugins.FrameStart,plugins.Hover,live);
+                        window.OriginX,window.OriginY,window.Width,window.Height,plugins.Labels,settings.Plugins,plugins.FrameStart,live);
                     if (settings.Plugins.Hotkeys && lastInput != input.Status)
                     {
                         lastInput = input.Status;

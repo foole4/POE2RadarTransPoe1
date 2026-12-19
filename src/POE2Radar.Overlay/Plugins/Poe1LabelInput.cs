@@ -25,7 +25,6 @@ internal sealed class Poe1LabelInput
     bool lootDown, signDown;
     long next, expires, aimedAt, aimDeadline, started;
     int aimX, aimY, clicks;
-    bool bridge;
     public string Status { get; private set; } = "Ожидание";
     static bool Down(int key) => OverlayNative.GetAsyncKeyState(key) < 0;
     static int X(Label l) => (int)Math.Round(l.X+l.Width/2);
@@ -34,16 +33,14 @@ internal sealed class Poe1LabelInput
         a.Loot==b.Loot && a.Path==b.Path && a.Text==b.Text && Math.Abs(X(a)-X(b))<=3 && Math.Abs(Y(a)-Y(b))<=3;
 
     public void Tick(nint hwnd, bool active, uint? zone, long now, int left, int top, int width, int height,
-        Label[] labels, Poe1PluginOptions settings, long frameStart, long hover,
+        Label[] labels, Poe1PluginOptions settings, long frameStart,
         POE2Radar.Core.Game.Poe1Live reader)
     {
         bool loot = Down(0x75), sign = Down(0x76);
         bool startLoot = loot && !lootDown, startSign = sign && !signDown;
         lootDown = loot;
         signDown = sign;
-        bool changed = bridge != settings.ExileApi;
-        bridge = settings.ExileApi;
-        if (changed || (bridge && frameStart==0) || !active || zone==null || zone!=generation || !settings.Hotkeys || Down(27) ||
+        if (frameStart==0 || !active || zone==null || zone!=generation || !settings.Hotkeys || Down(27) ||
             Down(1) || Down(2) || Down(16) || Down(17) || Down(18) || GetForegroundWindow()!=hwnd)
         {
             if (queue.Count>0) Status="Остановлено";
@@ -81,7 +78,7 @@ internal sealed class Poe1LabelInput
                 queue.Dequeue(); Status=$"Надпись исчезла или скрыта · кликов {clicks}"; continue;
             }
             int x=left+X(live), y=top+Y(live);
-            if (bridge && aimedAt!=0)
+            if (aimedAt!=0)
             {
                 if (!OverlayNative.GetCursorPos(out var current) || current.X!=aimX || current.Y!=aimY)
                 {
@@ -94,30 +91,27 @@ internal sealed class Poe1LabelInput
                 if (Math.Abs(aimX-x)>3 || Math.Abs(aimY-y)>3) aimedAt=0;
             }
             if (!previous.Any(p=>Stable(live,p))) return;
-            if (bridge)
+            if (aimedAt==0)
             {
-                if (aimedAt==0)
+                if (GetForegroundWindow()!=hwnd || !SetCursorPos(x,y))
                 {
-                    if (GetForegroundWindow()!=hwnd || !SetCursorPos(x,y))
-                    {
-                        queue.Clear(); Status="Не удалось навести курсор"; return;
-                    }
-                    aimX=x; aimY=y; aimDeadline=now+500;
-                    aimedAt=System.Diagnostics.Stopwatch.GetTimestamp();
-                    Status=$"Наведение · осталось {queue.Count}";
-                    return;
+                    queue.Clear(); Status="Не удалось навести курсор"; return;
                 }
-                if (frameStart<=aimedAt || hover!=live.Element) return;
-                if (!reader.IsCurrentHover(live))
-                {
-                    Status="Наведение ExileApi не совпадает с данными PoE1";
-                    return;
-                }
-                x=aimX; y=aimY;
+                aimX=x; aimY=y; aimDeadline=now+500;
+                aimedAt=System.Diagnostics.Stopwatch.GetTimestamp();
+                Status=$"Наведение · осталось {queue.Count}";
+                return;
             }
+            if (frameStart<=aimedAt) return;
+            if (!reader.IsCurrentHover(live))
+            {
+                Status="Ожидание подтверждения наведения в игре";
+                return;
+            }
+            x=aimX; y=aimY;
             aimedAt=0;
             queue.Dequeue();
-            if (GetForegroundWindow()!=hwnd || (!bridge && !SetCursorPos(x,y)) || !OverlayNative.GetCursorPos(out var at) ||
+            if (GetForegroundWindow()!=hwnd || !OverlayNative.GetCursorPos(out var at) ||
                 at.X!=x || at.Y!=y || GetForegroundWindow()!=hwnd ||
                 SendInput(2,[new MouseInput{Flags=2},new MouseInput{Flags=4}],Marshal.SizeOf<MouseInput>())!=2)
             {
