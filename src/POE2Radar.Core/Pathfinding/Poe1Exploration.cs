@@ -40,7 +40,7 @@ public sealed class Poe1Exploration : IDisposable
         }
 
         // For moving circles only the newly exposed part of each row needs marking.
-        public int Mark(BitArray bits, int cell, int previous)
+        public int Mark(BitArray bits, int cell, int previous, int[]? fog = null)
         {
             int x = cell%W, y = cell/W, added = 0;
             for (int row = Math.Max(0,y-radius); row <= Math.Min(H-1,y+radius); row++)
@@ -55,7 +55,12 @@ public sealed class Poe1Exploration : IDisposable
                     else if (hi >= right) right = Math.Min(right,lo-1);
                 }
                 for (int k = row*W+left; k <= row*W+right; k++)
-                    if (Reachable[k] && !bits[k]) { bits[k] = true; added++; }
+                {
+                    if (!Reachable[k] || bits[k]) continue;
+                    bits[k] = true;
+                    if (fog != null) fog[k >> 5] &= ~(1 << (k & 31));
+                    added++;
+                }
             }
             return added;
         }
@@ -73,17 +78,48 @@ public sealed class Poe1Exploration : IDisposable
             return true;
         }
 
-        // Each leg ends at the cheapest still-uncovered cell. Count the full
-        // swept disc along the leg, including on the way back from cul-de-sacs.
+        // Count the same circle as Mark without altering the proposed coverage.
+        // Each packed word contains only reachable cells still hidden by fog.
+        int Gain(int[] fog, int x, int y)
+        {
+            int count = 0;
+            for (int row = Math.Max(0,y-radius); row <= Math.Min(H-1,y+radius); row++)
+            {
+                int span = spans[row-y+radius];
+                int left = row*W + Math.Max(0,x-span);
+                int right = row*W + Math.Min(W-1,x+span);
+                int first = left >> 5, last = right >> 5;
+                uint lo = uint.MaxValue << (left & 31);
+                uint hi = uint.MaxValue >> (31-(right & 31));
+                if (first == last)
+                    count += System.Numerics.BitOperations.PopCount((uint)fog[first] & lo & hi);
+                else
+                {
+                    count += System.Numerics.BitOperations.PopCount((uint)fog[first] & lo);
+                    for (int i = first+1; i < last; i++)
+                        count += System.Numerics.BitOperations.PopCount((uint)fog[i]);
+                    count += System.Numerics.BitOperations.PopCount((uint)fog[last] & hi);
+                }
+            }
+            return count;
+        }
+
+        // Compare new area per travel cost at reachable viewpoints, including
+        // viewpoints already visited by the edge of an earlier circle.
         public List<int> Plan(int start, BitArray covered, int remaining, int clearance, CancellationToken token)
         {
             var walls = clearance > 0 ? new Poe1Clearance(map) : null;
             var weights = Poe1Clearance.Weights(clearance);
             var path = new List<int> { start };
+            var fog = new int[(Reachable.Length+31)/32];
+            new BitArray(covered).Not().And(Reachable).CopyTo(fog,0);
+            int spacing = Math.Max(2,radius/4), columns = (W+spacing-1)/spacing;
+            var sampled = new int[columns*((H+spacing-1)/spacing)];
+            int pass = 0;
             var direction = new byte[Reachable.Length];
             var touched = new List<int>();
             var queue = new PriorityQueue<(int Cell,byte Back),float>();
-            var fifo = new Queue<int>();
+            var fifo = new Queue<(int Cell,float Distance)>();
             void Push(int cell, byte back, float cost)
             {
                 if (walls != null) queue.Enqueue((cell,back),cost);
@@ -91,13 +127,18 @@ public sealed class Poe1Exploration : IDisposable
                 {
                     direction[cell] = back;
                     touched.Add(cell);
-                    fifo.Enqueue(cell);
+                    fifo.Enqueue((cell,cost));
                 }
             }
             bool Pop(out int cell,out float cost)
             {
                 cost = 0;
-                if (walls == null) return fifo.TryDequeue(out cell);
+                if (walls == null)
+                {
+                    bool found = fifo.TryDequeue(out var next);
+                    (cell,cost) = next;
+                    return found;
+                }
                 while (queue.TryDequeue(out var node,out cost))
                 {
                     if (direction[node.Cell] != 0) continue;
@@ -118,12 +159,38 @@ public sealed class Poe1Exploration : IDisposable
                 queue.Clear();
                 fifo.Clear();
                 Push(path[^1],9,0);
+                pass++;
                 int end = -1;
+                bool checkedHidden = false;
+                float best = 0, horizon = float.PositiveInfinity;
                 while (Pop(out int u,out float cost))
                 {
                     if ((touched.Count & 2047) == 0) token.ThrowIfCancellationRequested();
-                    if (!covered[u]) { end = u; break; }
+                    if (cost > horizon) break;
                     int x = u%W, y = u/W;
+                    // Sample one low-cost point per small block. Always examine
+                    // the first hidden cell too, even for a one-cell remnant.
+                    int bucket = y/spacing*columns + x/spacing;
+                    bool fallback = !checkedHidden && !covered[u];
+                    if (sampled[bucket] != pass || fallback)
+                    {
+                        sampled[bucket] = pass;
+                        checkedHidden |= fallback;
+                        int gain = Math.Min(remaining,Gain(fog,x,y));
+                        if (gain > 0)
+                        {
+                            // Allow enough look-ahead to prefer a broad unexplored
+                            // area over detouring for a sliver at the circle rim.
+                            horizon = Math.Min(horizon,cost+2.5f*radius);
+                            float score = gain/(cost+radius*.45f);
+                            if (score > best)
+                            {
+                                best = score;
+                                end = u;
+                            }
+                            if (gain == remaining) break;
+                        }
+                    }
                     for (int k = 0; k < Steps.Length; k++)
                     {
                         var (dx,dy) = Steps[k];
@@ -142,11 +209,18 @@ public sealed class Poe1Exploration : IDisposable
                     var (dx,dy) = Steps[direction[v]-1];
                     v += dx+dy*W;
                 }
+                // Stop as soon as the moving circle has revealed the useful
+                // area. Do not walk the last few steps into an already visible end.
+                int useful = path.Count;
                 for (int i = leg.Count-1; i >= 0 && remaining > 0; i--)
                 {
-                    remaining -= Mark(covered,leg[i],path[^1]);
+                    if ((i & 255) == 0) token.ThrowIfCancellationRequested();
+                    int added = Mark(covered,leg[i],path[^1],fog);
+                    remaining -= added;
                     path.Add(leg[i]);
+                    if (added > 0) useful = path.Count;
                 }
+                path.RemoveRange(useful,path.Count-useful);
             }
             return path;
         }
