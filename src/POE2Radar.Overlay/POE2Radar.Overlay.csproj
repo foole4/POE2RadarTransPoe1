@@ -25,6 +25,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Web\Poe1Affixes.json" LogicalName="Poe1Affixes.json" />
     <EmbeddedResource Include="Web\Poe1Panels.html" LogicalName="Poe1Panels.html" />
     <EmbeddedResource Include="Web\Poe1Plugins.html" LogicalName="Poe1Plugins.html" />
     <EmbeddedResource Include="Web\Poe1.html" LogicalName="Poe1.html" />

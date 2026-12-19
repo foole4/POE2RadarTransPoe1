@@ -2,6 +2,13 @@ namespace POE2Radar.Core.Game;
 
 public sealed partial class Poe1Live
 {
+    static readonly Lazy<Dictionary<string,string>> AtlasNames=new(()=>
+    {
+        using var stream=typeof(Poe1Live).Assembly.GetManifestResourceStream("Poe1MapNames.json");
+        return stream==null ? new Dictionary<string,string>() :
+            System.Text.Json.JsonSerializer.Deserialize<Dictionary<string,string>>(stream) ?? new();
+    });
+
     // Search only the map-specific tail of direct Atlas children. Geometry
     // and IsVisible are independent of whether a data row can be resolved.
     readonly record struct AtlasLink(int Field,int Via);
@@ -10,13 +17,14 @@ public sealed partial class Poe1Live
     int atlasSample;
     uint atlasGeneration;
 
-    (string Id,string? Name)? AtlasRow(nint row)
+    (string Id,string? Name)? AtlasRow(nint row,bool allowKnown=false)
     {
         if (row<65536 || (long)row>=0x800000000000) return null;
         var idPtr=Ptr(row);
         if (idPtr==0 || (idPtr&1)!=0) return null;
         var id=Text(idPtr,96);
-        if (!id.StartsWith("MapWorlds",StringComparison.Ordinal) || id.Length is <=9 or >=96 ||
+        bool mapId=id.StartsWith("MapWorlds",StringComparison.Ordinal) && id.Length>9;
+        if ((!mapId && !(allowKnown && AtlasNames.Value.ContainsKey(id))) || id.Length>=96 ||
             !id.All(c=>char.IsAsciiLetterOrDigit(c)||c=='_')) return null;
         var label=Text(Ptr(row+8),96).Trim();
         if (label.Length is <2 or >=96 || label==id ||
@@ -31,7 +39,7 @@ public sealed partial class Poe1Live
         if (atlasGeneration!=generation)
         {
             atlasGeneration=generation;
-            atlasLink=null;
+            atlasLink=new AtlasLink(0x350,-1);
             nextAtlasDiscovery=0;
         }
         long now=Environment.TickCount64;
@@ -73,10 +81,16 @@ public sealed partial class Poe1Live
             var ptr=Ptr(addr+link.Field);
             if (ptr==0) continue;
             var row=link.Via<0 ? ptr : Ptr(ptr+link.Via);
-            if (AtlasRow(row) is not { } map || Ptr(addr+link.Field)!=ptr) continue;
+            if (AtlasRow(row,allowKnown:link==new AtlasLink(0x350,-1)) is not { } map || Ptr(addr+link.Field)!=ptr) continue;
+            string source=link.Via<0?$"+0x{link.Field:X}":$"+0x{link.Field:X} → +0x{link.Via:X}";
+            string? name=map.Name;
+            if (name==null && AtlasNames.Value.TryGetValue(map.Id,out var known))
+            {
+                name=known;
+                source+=" · WorldAreas";
+            }
             nodes[idx]=nodes[idx] with {
-                Text=map.Name,MapId=map.Id,
-                MapSource=link.Via<0?$"+0x{link.Field:X}":$"+0x{link.Field:X} → +0x{link.Via:X}"
+                Text=name,MapId=map.Id,MapSource=source
             };
             resolved++;
         }

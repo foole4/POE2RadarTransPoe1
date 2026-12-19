@@ -27,6 +27,7 @@ input[type=number]{width:85px}#styles,.grid{display:grid;gap:10px;grid-template-
 .band{padding:7px 12px}.band+.band:before{content:"";display:block;height:1px;background:linear-gradient(90deg,transparent,var(--ink),transparent);margin:-7px auto 7px;width:75%}
 .affix{color:#9898ff}.gems{color:#53ccb2}.origin{color:#b3aa9c;font-size:12px}.unidentified{color:#f66}
 .cell{border-color:var(--ink);background:#191819;color:var(--ink)}
+.modline{white-space:pre-line;margin:3px auto}.modline .raw{font:13px/1.45 Consolas,monospace;color:#d1c7bb}.tier{display:inline-block;margin-right:7px;border:1px solid #756d94;border-radius:4px;padding:0 5px;font:12px/19px Consolas,monospace;color:#c6c4ff}.tier.best{color:#fed686;border-color:#9d7331;background:#342814}.modgroup{color:#b0a895;margin-bottom:5px;font-size:13px}
 </style>
 <header><nav><a href="/">← Радар</a><a href="/plugins">Плагины</a></nav><span id="save" role="status">Подключение…</span></header>
 <h1>Интерфейс и предметы</h1>
@@ -54,7 +55,7 @@ input[type=number]{width:85px}#styles,.grid{display:grid;gap:10px;grid-template-
 <input type="search" placeholder="Имя, гем, путь, Metadata…" id="search"></div>
 <label><input type="checkbox" id="pictures" checked> Иконки PoEDB при наведении</label>
 <small>Браузер запрашивает картинку по пути Art/2DItems. Для полностью автономной работы отключите иконки. Нажмите на предмет, чтобы открыть карточку целиком.</small>
-<div id="tip" hidden></div><dialog id="card"><div id="full"></div>
+<small id="refstatus"></small><div id="tip" hidden></div><dialog id="card"><div id="full"></div>
 <footer><div id="rawmods"></div><code id="meta"></code><code id="art"></code><button onclick="this.closest('dialog').close()">Закрыть</button></footer></dialog>
 <div id="layouts"></div><p id="summary"></p><div id="content"></div><div class="row" id="pager"><button id="prev">←</button><span id="page"></span><button id="next">→</button></div>
 </section>
@@ -127,6 +128,85 @@ function artwork(it){
  img.src='https://cdn.poedb.tw/image/'+key.split('/').map(encodeURIComponent).join('/')+'.webp';
  return img
 }
+// The local resource holds static rules, never item instances or player data.
+let reference=null;
+const families=new Map();
+async function loadReference(){
+ try{
+  const response=await fetch('/api/affixes');
+  if(!response.ok)throw Error();
+  const data=await response.json();
+  for(const family of data.families)for(const [key] of family)families.set(key,family);
+  reference=data;
+  $('refstatus').textContent='Справочник PoE1 '+data.version+' · T1 — высший расчётный тир для базы. Для особых свойств и неоднозначных групп тир не указан.';
+ }catch{
+  $('refstatus').textContent='Справочник недоступен. Для неизвестных свойств показаны ключи и значения.';
+ }
+}
+function estimateTier(it,mod){
+ if(mod.vector!==0xD8)return null;
+ const family=families.get(mod.id),tags=reference?.bases[it.path];
+ if(!family||!Array.isArray(tags))return null;
+ // The first matching spawn weight wins, including a zero-weight exclusion.
+ const allowed=family.filter(([,level,weights])=>weights.find(([tag])=>tags.includes(tag))?.[1]===1);
+ const rank=allowed.findIndex(([key])=>key===mod.id);
+ if(rank<0||allowed.length<2||new Set(allowed.map(r=>r[1])).size!==allowed.length)return null;
+ return rank+1
+}
+function formatStat(raw,fmt,handlers){
+ let n=raw;
+ if(fmt==='ignore')return '';
+ if(!Number.isFinite(n))return null;
+ for(const op of handlers){
+  switch(op){
+   case 'negate':n=-n;break;
+   case 'double':n*=2;break;
+   case 'negate_and_double':n*=-2;break;
+   case 'divide_by_one_hundred':n/=100;break;
+   case 'divide_by_ten_1dp_if_required':case 'locations_to_metres':n/=10;break;
+   case 'milliseconds_to_seconds':case 'milliseconds_to_seconds_2dp_if_required':n/=1000;break;
+   case 'per_minute_to_per_second':case 'per_minute_to_per_second_2dp_if_required':n/=60;break;
+   default:return null
+  }
+ }
+ return (fmt==='+#'&&n>=0?'+':'')+Number(n.toFixed(3)).toLocaleString('ru-RU',{useGrouping:false})
+}
+function translatedMod(mod){
+ const parts=reference?.translations[mod.id];
+ if(!Array.isArray(parts))return null;
+ const lines=[];
+ for(const [offset,index] of parts){
+  let text=null;
+  for(const [template,args] of reference.templates[index]){
+   const values=[];
+   if(!args.every(([lo,hi,fmt,ops],i)=>{
+    const n=mod.values?.[offset+i];
+    if(n==null||(lo!=null&&n<lo)||(hi!=null&&n>hi))return false;
+    const value=formatStat(n,fmt,ops);
+    values.push(value);return value!=null
+   }))continue;
+   const line=template.replace(/\{(\d+)\}/g,(token,i)=>values[i]??token);
+   if(!line||/[{}]/.test(line))continue;
+   text=line;break
+  }
+  if(!text)return null;
+  lines.push(text)
+ }
+ return lines.join('\n')
+}
+function modLine(it,mod){
+ const text=translatedMod(mod)||affixText(mod);
+ const line=el('div',null,'modline');
+ const tier=estimateTier(it,mod);
+ if(tier){
+  const badge=el('span','T'+tier,'tier'+(tier===1?' best':''));
+  badge.title='Расчёт по группе и базе предмета, без ограничения уровнем предмета';
+  line.append(badge)
+ }
+ const label=el('span',text||mod.id+' · '+(mod.values?.join(' / ')||'—'),text?'':'raw');
+ label.title=mod.id;line.append(label);
+ return line
+}
 function affixText(mod){
  const [a,b]=mod.values||[];
  const id=mod.id.replace(/\d+$/,'');
@@ -172,14 +252,13 @@ function describe(n){
   const groups=new Map();
   for(const mod of p.affixes){
    if(!groups.has(mod.vector))groups.set(mod.vector,[]);
-   const line=affixText(mod);
-   if(line)groups.get(mod.vector).push(line)
+   groups.get(mod.vector).push(modLine(it,mod))
   }
   for(const [vector,lines] of groups){
-   if(lines.length)block([({192:'Собственные свойства',216:'Явные свойства',240:'Зачарования'})[vector],...lines],'affix')
+   const band=el('div',null,'band affix');
+   band.append(el('div',({192:'Собственные свойства',216:'Явные свойства',240:'Зачарования'})[vector]||'Свойства','modgroup'),...lines);
+   info.append(band)
   }
-  const unsupported=p.affixes.filter(m=>!affixText(m)).length;
-  if(unsupported)block(['Без перевода · '+unsupported+' · нажмите для просмотра ключей'],'origin')
  }
  block([it.gem,...it.gems].filter(Boolean).map(g=>(g.socket>=0?'Гнездо '+g.socket+' · '+g.name+' · ':'')+'ур. '+(g.level??'?')+' · опыт '+(g.experience??'—')),'gems');
  block([p?.status,n.panel+(n.slot?' · '+n.slot:'')+coord(n)],'origin');
@@ -394,5 +473,6 @@ async function poll(){
 }
 $('pictures').checked=localStorage.getItem('poe1.icons')!=='off';
 $('pictures').onchange=()=>localStorage.setItem('poe1.icons',$('pictures').checked?'on':'off');
+loadReference();
 poll();
 </script></html>

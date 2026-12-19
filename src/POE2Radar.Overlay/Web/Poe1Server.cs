@@ -14,6 +14,7 @@ public sealed class Poe1Server : IDisposable
         NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict
     };
     static readonly string Page = ReadPage("Poe1.html"), PluginPage = ReadPage("Poe1Plugins.html"), PanelsPage = ReadPage("Poe1Panels.html");
+    static readonly Lazy<string> AffixData=new(()=>ReadPage("Poe1Affixes.json"));
     static string ReadPage(string name)
     {
         using var reader = new StreamReader(typeof(Poe1Server).Assembly.GetManifestResourceStream(name)!);
@@ -145,6 +146,7 @@ public sealed class Poe1Server : IDisposable
         var prefs = settings;
         switch (path)
         {
+            case "/api/affixes": ApiServer.Write(ctx,200,AffixData.Value); break;
             case "/panels": ApiServer.WriteHtml(ctx, PanelsPage); break;
             case "/api/panels": Send(new { options = prefs.Panels, snapshot = Panels }); break;
             case "/plugins": ApiServer.WriteHtml(ctx, PluginPage); break;
