@@ -28,13 +28,29 @@ public sealed partial class Poe1Live
             var button=nodes.FirstOrDefault(n=>n.Path==prefix+index && n.IsVisible==true);
             var label=matches[0].FirstOrDefault(n=>n.IsVisible==true && n.Width>0 && n.Height>0);
             var click=label??button;
+            // The selected folder tab moves to the end of the UI children.
+            // Pages retain their left-to-right order. Skip the decorative strip.
+            if(!side)
+            {
+                var row=nodes.Where(n=>n.Path.StartsWith(prefix,StringComparison.Ordinal) &&
+                    int.TryParse(n.Path[prefix.Length..],out _) && n.Width>0 && n.Height>0 &&
+                    nodes.Any(child=>child.Path.StartsWith(n.Path+"/",StringComparison.Ordinal)))
+                    .OrderBy(n=>n.X).ToArray();
+                int visual=Array.FindIndex(row,n=>n.Path==prefix+index);
+                if(visual<0 || row.Length!=pages.Length || row.Select(n=>n.X).Distinct().Count()!=row.Length ||
+                   row.Any(n=>n.IsVisible!=true) || !pages.Any(n=>n.Path==pagePrefix+visual))
+                    return new(false,null,$"{list} · {name} · неполный ряд кнопок {row.Length}/{pages.Length}");
+                index=visual;
+            }
             var open=pages.Where(n=>n.IsVisible==true).ToArray();
-            if(open.Length!=1 || open[0].Path!=pagePrefix+index)
+            if(open.Length!=1)
+                return new(false,null,$"{list} · ожидание одной активной страницы, видно {open.Length}");
+            if(open[0].Path!=pagePrefix+index)
             {
                 if(click==null || click.Width<=0 || click.Height<=0 || click.X<0 || click.Y<0 ||
                     click.X+click.Width>snapshot.Width || click.Y+click.Height>snapshot.Height)
                     return new(false,null,$"{list} · откройте список и прокрутите до {name}");
-                return new(false,click,$"{list} · выбор {name} · индекс {index}");
+                return new(false,click,$"{list} · выбор {name} · индекс цели {index} · активный индекс {open[0].Path[pagePrefix.Length..]}");
             }
             selected=open[0];
             return new(true,null,name);

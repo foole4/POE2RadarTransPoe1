@@ -196,7 +196,7 @@ internal static class Poe1Radar
                     plugins.Update(live, now, frame?.Generation, tracked && frame != null, window.Width, window.Height, settings.Plugins, window.OriginX, window.OriginY);
                     if(runtime!=null)
                     {
-                        runtime.Tick(hwnd,tracked && Environment.TickCount64-now<500,frame,plugins.Panels,
+                        runtime.Tick(hwnd,tracked,frame,plugins.Panels,
                             plugins.Labels,live,explorer,settings,window.OriginX,window.OriginY,window.Width,window.Height,now);
                         site.MoveStatus=runtime.Status;
                         if(lastMove!=runtime.Status) { lastMove=runtime.Status; Report("Platform · "+lastMove); }

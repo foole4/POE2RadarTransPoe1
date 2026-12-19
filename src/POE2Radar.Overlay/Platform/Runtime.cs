@@ -34,6 +34,9 @@ internal sealed class Runtime : IDisposable
     uint zone;
     PlatformOptions? options;
     long started;
+    static readonly (int Key,string Name)[] Interrupts=[
+        (27,"Esc"),(1,"ЛКМ"),(2,"ПКМ"),(18,"Alt"),(13,"Enter"),(16,"Shift"),(17,"Ctrl")
+    ];
     public string Status {get;private set;}="Ожидание";
     sealed record Binding(int Key,Func<PlatformOptions,bool> Enabled,Func<PlatformOptions,IJob> Create);
     static readonly Binding[] Bindings=[
@@ -58,14 +61,32 @@ internal sealed class Runtime : IDisposable
                 pressed.Remove(key);return false;
             }
             var requests=Bindings.Where(b=>Edge(b.Key)).ToArray();
-            if(!active || frame==null || PlatformInput.Down(27) || input.Aborted ||
-               queue.Count>0 && (zone!=frame.Generation || config!=options) ||
-               PlatformInput.Down(1)||PlatformInput.Down(2)||PlatformInput.Down(18)||PlatformInput.Down(13)||PlatformInput.Down(16)||PlatformInput.Down(17))
+            var interrupt=Interrupts.FirstOrDefault(k=>PlatformInput.Down(k.Key));
+            string? stop=!active ? "окно игры неактивно или не отслеживается" :
+                interrupt.Key!=0 ? "ввод · "+interrupt.Name :
+                input.Aborted ? "защита ввода · потеря фокуса, Esc или задержка более 650 мс" :
+                queue.Count>0 && frame!=null && zone!=frame.Generation ? "смена зоны" :
+                queue.Count>0 && options!=null && (config!=options &&
+                    ((config with { Locked=options.Locked })!=options || !config.Locked.SequenceEqual(options.Locked)))
+                    ? "изменились настройки платформы" : null;
+            if(stop!=null)
             {
-                if(queue.Count>0||input.Aborted) Stop("Стоп · ввод, смена зоны, настроек или фокуса");
+                if(queue.Count>0||input.Aborted) Stop("Стоп · "+stop);
                 return;
             }
             if(queue.Any(j=>requests.Any(b=>b.Key==j.Key))){Stop("Отменено");return;}
+            long age=Environment.TickCount64-now;
+            if(frame==null || age>=500)
+            {
+                if(queue.TryPeek(out var job))
+                {
+                    input.Release();
+                    Status=frame==null?"Нет кадра игры":$"Задержка кадра · {age} мс";
+                    if(job.Job is not Modules.Map || Environment.TickCount64-started>3000)
+                        Stop("Стоп · "+Status);
+                }
+                return;
+            }
             if(queue.Count==0){zone=frame.Generation;options=config;started=now;}
             foreach(var binding in requests)
             {

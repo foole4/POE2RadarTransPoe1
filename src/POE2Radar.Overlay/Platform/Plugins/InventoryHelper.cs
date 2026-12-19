@@ -84,7 +84,7 @@ internal sealed class InventoryHelper(PlatformOptions config) : IJob
             c.Input.Tap(27);Status="Из рюкзака убрано · "+count;return true;
         }
         string proof=$"{Id(item)}/{item.X}/{item.Y}/{item.Width}/{item.Height}";
-        if(prepared!=proof){prepared=proof;c.Input.Move(item.X+item.Width/2,item.Y+item.Height/2);next=c.Now+120;Status="Подтверждаю ячейку";return false;}
+        if(prepared!=proof){prepared=proof;c.Input.Move(item.X+item.Width/2,item.Y+item.Height/2);next=c.Now+120;Status=$"Вкладка {config.Tab} открыта · предметов в рюкзаке {items.Length} · наведение {item.Column},{item.Row}";return false;}
         prepared=null;
         pending=Id(item);
         Status="Ожидание переноса · "+item.Item!.Name;
