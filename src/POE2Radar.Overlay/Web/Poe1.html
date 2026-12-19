@@ -662,7 +662,7 @@ function surveyStatus(){
   const pct=e?.total?100*e.visited/e.total:0;
   $('exploreBar').value=pct;
   $('moveStatus').textContent=settings?.exploreInput?frame?.moveStatus||'Ожидание':'Тест выключен';
-  const names={joining:'Строю подход к маршруту',finished:'Конец пути · для продолжения выключите и включите обход',mapping:'Определяю доступный участок',planning:'Расчёт обхода',ready:'Маршрут готов',
+  const names={joining:'Строю подход к маршруту',mapping:'Определяю доступный участок',planning:'Расчёт обхода',ready:'Маршрут готов',
     complete:'Цель достигнута',offGrid:'Ожидание проходимой клетки',error:'Ошибка расчёта. Выключите обход и включите снова.'};
   $('exploreStatus').textContent=e?(names[e.status]||e.status)+' · '+(Math.floor(pct*10)/10).toFixed(1)+
     '% из '+e.goal+'% · '+e.visited+' / '+e.total+' кл. · радиус '+e.radius+' · '+e.layout+(e.resumed?' · прогресс восстановлен':'')+(e.diskError?' · ошибка файла прогресса':''):

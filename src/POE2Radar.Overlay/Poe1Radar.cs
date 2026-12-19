@@ -88,7 +88,7 @@ internal static class Poe1Radar
                 int sampleCount = 0;
                 double sampleSum = 0, sampleMax = 0;
                 string sampleInfo = "", lastInput = "";
-                string lastGoals = "";
+                string lastGoals = "", lastMove = "";
                 bool visible = false;
                 using var explorer = new POE2Radar.Core.Pathfinding.Poe1Exploration(Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"PoE1Radar","Exploration"));
@@ -155,6 +155,11 @@ internal static class Poe1Radar
                     movement.Tick(explorer,hwnd,tracked && Environment.TickCount64-now < 500,
                         frame,plugins.Panels,settings,window.OriginX,window.OriginY,window.Width,window.Height);
                     site.MoveStatus = movement.Status;
+                    if (lastMove != movement.Status)
+                    {
+                        lastMove = movement.Status;
+                        log.WriteLine($"{DateTime.Now:HH:mm:ss.fff} F9 {lastMove} grid={frame?.Grid} explore={frame?.Exploration?.Status} visited={frame?.Exploration?.Visited}/{frame?.Exploration?.Total}");
+                    }
                     input.Tick(hwnd,tracked && !toggle.Open && !movement.Held,frame?.Generation,Environment.TickCount64,
                         window.OriginX,window.OriginY,window.Width,window.Height,plugins.Labels,settings.Plugins,plugins.FrameStart,live);
                     if (settings.Plugins.Hotkeys && lastInput != input.Status)

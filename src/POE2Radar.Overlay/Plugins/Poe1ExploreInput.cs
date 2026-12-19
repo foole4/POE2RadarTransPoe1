@@ -32,7 +32,7 @@ internal sealed class Poe1ExploreInput : IDisposable
     bool held, previousF9, releasing, waiting;
     int retries, lastVisited;
     long progressAt;
-    long heartbeat, movedAt;
+    long heartbeat, movedAt, offGridSince;
     uint zone;
     XY previous, progressOrigin;
     public string Status { get; private set; } = "Ожидание F9";
@@ -44,7 +44,8 @@ internal sealed class Poe1ExploreInput : IDisposable
             lock (gate)
                 if ((held || waiting) && (releasing || Interrupt() || GetForegroundWindow()!=game ||
                     Environment.TickCount64-heartbeat>750))
-                    Release("Остановлено");
+                    Release(Interrupt() ? "Остановлено · ручной ввод" :
+                        GetForegroundWindow()!=game ? "Остановлено · потеря фокуса" : "Остановлено · нет обновлений 750 мс");
         }, null, 40,40);
     }
 
@@ -82,6 +83,8 @@ internal sealed class Poe1ExploreInput : IDisposable
             var next = new XY(cell.X+.5f,cell.Y+.5f);
             float segment = XY.Distance(previous,next);
             if (segment<.001f) continue;
+            // Never aim through a turnaround onto the return leg.
+            if (best is { } forward && XY.Dot(forward,next-previous) < 0 && forward.LengthSquared()>9) break;
             int samples = (int)MathF.Ceiling(Math.Min(segment,distance-length));
             for (int i=1;i<=samples;i++)
             {
@@ -105,16 +108,31 @@ internal sealed class Poe1ExploreInput : IDisposable
             previousF9 = f9;
             if (!held && !waiting && !start) return;
             long now = Environment.TickCount64;
+            var panel = panels?.Nodes.FirstOrDefault(n=>n.Path=="0" && n.Panel!="Skills" && n.IsVisible==true)?.Panel;
             if (releasing || (held || waiting) && (start || hwnd!=game || frame?.Generation!=zone) ||
                 !settings.Explore || !settings.ExploreInput || !active || hwnd==0 ||
                 GetForegroundWindow()!=hwnd || Interrupt() || frame == null || frame.Exploration is not { } survey ||
                 width<400 || height<300 ||
-                panels?.Nodes.Any(n=>n.Path=="0" && n.Panel!="Skills" && n.IsVisible==true)==true)
+                panel != null)
             {
-                Release("Остановлено · проверьте маршрут, фокус и окна");
+                Release("Остановлено · " + (start && (held || waiting) ? "F9" :
+                    Interrupt() ? "ручной ввод" : GetForegroundWindow()!=hwnd ? "потеря фокуса" :
+                    !active ? "окно недоступно или кадр старше 500 мс" :
+                    panel != null ? "открыто окно " + panel :
+                    frame == null ? "нет кадра" : frame.Generation!=zone ? "смена зоны" :
+                    "проверьте настройки и окно игры"));
                 return;
             }
-            if (start) retries=0;
+            if (start) { retries=0; offGridSince=0; }
+            if (survey.Status!="offGrid") offGridSince=0;
+            if (survey.Status=="offGrid" && (held || waiting))
+            {
+                if (offGridSince==0) offGridSince=now;
+                Release(now-offGridSince<450 ? "Пауза · вне сетки" : "Остановлено · вне сетки 450 мс");
+                waiting=!held && now-offGridSince<450;
+                heartbeat=now;
+                return;
+            }
             if ((survey.Status is "joining" or "planning") && (held || waiting))
             {
                 Release("Ожидание пути");
@@ -122,7 +140,7 @@ internal sealed class Poe1ExploreInput : IDisposable
                 heartbeat=now;
                 return;
             }
-            if (survey.Status!="ready") { Release("Обход остановлен"); return; }
+            if (survey.Status!="ready") { Release("Обход остановлен · "+survey.Status); return; }
             if (!held && Down(0x51)) { Status="Сначала отпустите Q"; return; }
             if (!held || survey.Visited > lastVisited)
             {
@@ -136,19 +154,25 @@ internal sealed class Poe1ExploreInput : IDisposable
                 movedAt=now;
                 previous=frame.Grid;
             }
-            if (held && (now-movedAt>2400 && now-progressAt>2400 || now-progressAt>5500 && XY.DistanceSquared(progressOrigin,frame.Grid)<144))
+            void Recover(string reason)
             {
-                Release("Застревание · новый обход");
-                if (held || ++retries>2) { Status="Не удалось выйти · тест остановлен"; return; }
+                Release(reason+" · новый обход");
+                if (held) return;
+                if (++retries>2) { Status=reason+" · исчерпаны две попытки"; return; }
                 explorer.Recover();
                 waiting=true;
                 heartbeat=now;
+            }
+            if (held && (now-movedAt>2400 && now-progressAt>2400 || now-progressAt>5500 && XY.DistanceSquared(progressOrigin,frame.Grid)<144))
+            {
+                Recover("Застревание");
                 return;
             }
             if (now-progressAt>5500) { progressAt=now; progressOrigin=frame.Grid; }
             if (Aim(frame,settings.LookAhead) is not { } aim)
             {
-                Release("Остановлено · нет прямого подхода");
+                if (held || waiting) Recover("Нет прямого подхода");
+                else Release("Остановлено · нет прямого подхода");
                 return;
             }
             // Flat-ground estimate, independent of the user's Tab map zoom.

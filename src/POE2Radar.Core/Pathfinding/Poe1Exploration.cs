@@ -16,8 +16,11 @@ public sealed partial class Poe1Exploration : IDisposable
         public readonly BitArray Reachable = new(map.Walkable.Length);
         public readonly BitArray Seen = new(map.Walkable.Length);
         public int Total, Visited;
-        readonly int[] spans = Enumerable.Range(-radius,2*radius+1)
-            .Select(y => (int)Math.Sqrt(radius*radius-y*y)).ToArray();
+        static int[] Circle(int r) => Enumerable.Range(-r,2*r+1)
+            .Select(y => (int)Math.Sqrt(r*r-y*y)).ToArray();
+        readonly int[] spans = Circle(radius);
+        // Leave a small overlap for steering error. Actual visits use full vision.
+        readonly int[] planned = Circle(Math.Max(1,radius-Math.Clamp(radius/8,1,7)));
 
         public void Flood(int start, CancellationToken token)
         {
@@ -40,17 +43,19 @@ public sealed partial class Poe1Exploration : IDisposable
         }
 
         // For moving circles only the newly exposed part of each row needs marking.
-        public int Mark(BitArray bits, int cell, int previous, int[]? fog = null)
+        public int Mark(BitArray bits, int cell, int previous, int[]? fog = null, Action<int>? reveal = null)
         {
+            var circle = fog == null ? spans : planned;
+            int r = circle.Length/2;
             int x = cell%W, y = cell/W, added = 0;
-            for (int row = Math.Max(0,y-radius); row <= Math.Min(H-1,y+radius); row++)
+            for (int row = Math.Max(0,y-r); row <= Math.Min(H-1,y+r); row++)
             {
-                int span = spans[row-y+radius];
+                int span = circle[row-y+r];
                 int left = Math.Max(0,x-span), right = Math.Min(W-1,x+span);
-                int old = row-previous/W+radius;
-                if (previous >= 0 && (uint)old < spans.Length)
+                int old = row-previous/W+r;
+                if (previous >= 0 && (uint)old < circle.Length)
                 {
-                    int lo = previous%W-spans[old], hi = previous%W+spans[old];
+                    int lo = previous%W-circle[old], hi = previous%W+circle[old];
                     if (lo <= left) left = Math.Max(left,hi+1);
                     else if (hi >= right) right = Math.Min(right,lo-1);
                 }
@@ -59,6 +64,7 @@ public sealed partial class Poe1Exploration : IDisposable
                     if (!Reachable[k] || bits[k]) continue;
                     bits[k] = true;
                     if (fog != null) fog[k >> 5] &= ~(1 << (k & 31));
+                    reveal?.Invoke(k);
                     added++;
                 }
             }
@@ -95,10 +101,11 @@ public sealed partial class Poe1Exploration : IDisposable
         // Each packed word contains only reachable cells still hidden by fog.
         int Gain(int[] fog, int x, int y)
         {
+            int r = planned.Length/2;
             int count = 0;
-            for (int row = Math.Max(0,y-radius); row <= Math.Min(H-1,y+radius); row++)
+            for (int row = Math.Max(0,y-r); row <= Math.Min(H-1,y+r); row++)
             {
-                int span = spans[row-y+radius];
+                int span = planned[row-y+r];
                 int left = row*W + Math.Max(0,x-span);
                 int right = row*W + Math.Min(W-1,x+span);
                 int first = left >> 5, last = right >> 5;
@@ -117,6 +124,78 @@ public sealed partial class Poe1Exploration : IDisposable
             return count;
         }
 
+        sealed class Region
+        {
+            public readonly List<int> Cells = [];
+            public readonly List<Region> Children = [];
+            public int Depth;
+        }
+
+        // Walking-distance bands split at forks. Finish shorter branches before
+        // taking the branch leading farthest from the entry.
+        IEnumerable<Region> Sweep(int start, CancellationToken token)
+        {
+            var labels = new int[Reachable.Length];
+            var order = new List<int>(Total) { start };
+            labels[start] = -1;
+            int width = Math.Max(64, 3*radius), layerEnd = 1, depth = 0;
+            IEnumerable<int> Neighbours(int u)
+            {
+                if (u%W > 0) yield return u-1;
+                if (u%W < W-1) yield return u+1;
+                if (u >= W) yield return u-W;
+                if (u < W*(H-1)) yield return u+W;
+            }
+            for (int i=0; i<order.Count; i++)
+            {
+                if ((i & 4095)==0) token.ThrowIfCancellationRequested();
+                if (i == layerEnd) { depth++; layerEnd = order.Count; }
+                foreach (int v in Neighbours(order[i]))
+                {
+                    if (!Reachable[v] || labels[v]!=0) continue;
+                    labels[v] = -1-(depth+1)/width;
+                    order.Add(v);
+                }
+            }
+            var regions = new List<Region>();
+            foreach (int seed in order)
+            {
+                int band = labels[seed];
+                if (band >= 0) continue;
+                var region = new Region { Depth = -band };
+                regions.Add(region);
+                labels[seed] = regions.Count;
+                region.Cells.Add(seed);
+                int parent = 0;
+                for (int i=0; i<region.Cells.Count; i++)
+                {
+                    if ((i & 4095)==0) token.ThrowIfCancellationRequested();
+                    foreach (int v in Neighbours(region.Cells[i]))
+                    {
+                        if (labels[v] == band)
+                        {
+                            labels[v] = regions.Count;
+                            region.Cells.Add(v);
+                        }
+                        else if (parent==0 && labels[v]>0 && labels[v]<regions.Count)
+                            parent = labels[v];
+                    }
+                }
+                if (parent>0) regions[parent-1].Children.Add(region);
+            }
+            for (int i=regions.Count-1; i>=0; i--)
+                foreach (var child in regions[i].Children)
+                    regions[i].Depth = Math.Max(regions[i].Depth,child.Depth);
+            var stack = new Stack<Region>();
+            stack.Push(regions[0]);
+            while (stack.TryPop(out var region))
+            {
+                yield return region;
+                foreach (var child in region.Children.OrderByDescending(c=>c.Depth))
+                    stack.Push(child);
+            }
+        }
+
         // Compare new area per travel cost at reachable viewpoints, including
         // viewpoints already visited by the edge of an earlier circle.
         public List<int> Plan(int start, BitArray covered, int remaining, int clearance, bool resume, int avoid, CancellationToken token)
@@ -125,7 +204,11 @@ public sealed partial class Poe1Exploration : IDisposable
             var weights = Poe1Clearance.Weights(clearance);
             var path = new List<int> { start };
             var fog = new int[(Reachable.Length+31)/32];
-            new BitArray(covered).Not().And(Reachable).CopyTo(fog,0);
+            using var sweep = Sweep(start,token).GetEnumerator();
+            int pending = 0;
+            bool Local(int k) => (fog[k >> 5] & (1 << (k & 31))) != 0;
+            void Reveal(int k) { if (Local(k)) pending--; }
+            Action<int> reveal = Reveal;
             int spacing = Math.Max(2,radius/4), columns = (W+spacing-1)/spacing;
             var sampled = new int[columns*((H+spacing-1)/spacing)];
             int pass = 0;
@@ -167,6 +250,16 @@ public sealed partial class Poe1Exploration : IDisposable
             while (remaining > 0)
             {
                 token.ThrowIfCancellationRequested();
+                while (pending == 0)
+                {
+                    if (!sweep.MoveNext()) throw new InvalidOperationException("Missing exploration region");
+                    foreach (int k in sweep.Current.Cells)
+                    {
+                        if (covered[k]) continue;
+                        fog[k >> 5] |= 1 << (k & 31);
+                        pending++;
+                    }
+                }
                 foreach (int i in touched) direction[i] = 0;
                 touched.Clear();
                 queue.Clear();
@@ -186,7 +279,7 @@ public sealed partial class Poe1Exploration : IDisposable
                     // Sample one low-cost point per small block. Always examine
                     // the first hidden cell too, even for a one-cell remnant.
                     int bucket = y/spacing*columns + x/spacing;
-                    bool fallback = !checkedHidden && !covered[u];
+                    bool fallback = !checkedHidden && Local(u);
                     if (!resume && (sampled[bucket] != pass || fallback))
                     {
                         sampled[bucket] = pass;
@@ -195,7 +288,7 @@ public sealed partial class Poe1Exploration : IDisposable
                         if (gain > 0)
                         {
                             // Allow enough look-ahead to prefer a broad unexplored
-                            // area over detouring for a sliver at the circle rim.
+                            // area within the current region.
                             horizon = Math.Min(horizon,cost+2.5f*radius);
                             float score = gain/(cost+radius*.45f);
                             if (score > best)
@@ -203,7 +296,7 @@ public sealed partial class Poe1Exploration : IDisposable
                                 best = score;
                                 end = u;
                             }
-                            if (gain == remaining) break;
+                            if (gain == Math.Min(remaining,pending)) break;
                         }
                     }
                     for (int k = 0; k < Steps.Length; k++)
@@ -236,7 +329,7 @@ public sealed partial class Poe1Exploration : IDisposable
                 for (int i = leg.Count-1; i >= 0 && remaining > 0; i--)
                 {
                     if ((i & 255) == 0) token.ThrowIfCancellationRequested();
-                    int added = Mark(covered,leg[i],path[^1],fog);
+                    int added = Mark(covered,leg[i],path[^1],fog,reveal);
                     remaining -= added;
                     path.Add(leg[i]);
                     if (added > 0) useful = path.Count;
@@ -257,7 +350,6 @@ public sealed partial class Poe1Exploration : IDisposable
     CancellationTokenSource? cancel;
     List<int>? walk;
     Poe1Goals.Connector? connector;
-    bool finished;
     int blocked = -1, joinIndex = -1;
 
     public void Recover()
@@ -281,7 +373,6 @@ public sealed partial class Poe1Exploration : IDisposable
         planning = null;
         walk = null;
         connector = null;
-        finished = false;
         blocked = joinIndex = -1;
         renderedCell = -1;
         rendered = [];
@@ -361,7 +452,6 @@ public sealed partial class Poe1Exploration : IDisposable
         }
         int remaining = (int)Math.Ceiling(current.Total*percent/100d)-current.Visited;
         if (remaining <= 0) { Stop(); return State("complete"); }
-        if (finished) return State("finished");
         if (planning is { IsCompleted: true })
         {
             if (!planning.IsCompletedSuccessfully) return State("error");
@@ -376,10 +466,10 @@ public sealed partial class Poe1Exploration : IDisposable
             while (cursor < route.Count && !current.Reveals(route[cursor])) cursor++;
             if (cursor >= route.Count)
             {
-                finished = true;
-                return State("finished");
+                Stop();
+                return State("planning");
             }
-            int tolerance = Math.Clamp(range/3,5,20);
+            int tolerance = Math.Clamp(range/6,3,9);
             int look = Math.Clamp(range,25,60);
             int best = -1;
             for (int i = cursor; i < Math.Min(route.Count,cursor+look); i++)
