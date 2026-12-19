@@ -363,10 +363,10 @@
       "Grid.pitch": "78 UI, Quad 39. Размер выводится из геометрии группы.",
       "Mods.native": {
         "status": "Экспериментально. База полей заголовка не подтверждена.",
-        "vectors": "Поиск в Mods от 0x10 до 0x2E8 с шагом 8, не более 24 записей на вектор",
-        "recordStride": "0x38",
+        "vectors": "Поиск пар begin/end от +0x10 до +0x2F0 с шагом 8. До 24 записей на вектор. Для проверки заголовка также проверяется capacity.",
+        "recordStride": "0x38 по 711 соседним парам из глубокого снимка. В дампе ПКМ 121337 записей Mods нет.",
         "recordValues": "begin +0, end +8, int32",
-        "recordDefinition": "+0x28 -> row -> UTF16",
+        "recordDefinition": "Кандидат +0x28 -> row -> UTF16. Адрес строки кратен двум, выравнивание row не требуется. Непрочитанные записи пропускать отдельно.",
         "headerCandidate": "от вектора имени +0x18 identified, +0x20 rarity, +0x28 первый вектор, +0xD0 ilvl, +0xD4 required",
         "weaponCandidate": "Weapon +0x28 -> row, +0x14 min, +0x18 max, +0x1C ms, +0x20 crit"
       },
@@ -411,6 +411,16 @@
     "Guild": "51/2/0/0/1",
     "relativeToStashOrGuild": {
       "top": "0",
+      "tabName": {
+        "ordered": "4/2/{slot} и его потомки. Читать также при скрытом меню, сохраняя IsVisible=false.",
+        "stripFallback": "0/{button}/0/1. Кнопки с потомками сортировать по X, индекс кнопки может меняться при выборе. Сопоставление только при равном числе страниц и кнопок.",
+        "nameCandidate": "std::wstring, поиск +0x200..+0x6E0 шаг 8, длина +0x10, ёмкость +0x18, inline при cap=7. Пропускать Fontin и имена ресурсов.",
+        "subtabs": "1/{slot}/0/1/0, кнопки по X. Соответствие порядку страниц требует проверки."
+      },
+      "itemInspection": {
+        "observed": "121337, InGameUi -> Stash +0x670, путь от Stash 2/0/0/1/1/1/0/0/8/0. Последний /0 является вложенным элементом. Hover уровнем выше, ширина 105.3 px при 1080p.",
+        "method": "По цепочке target и hover найти видимую ячейку. Сверить cellOffsets с адресом её Item, links с первой записью группы Mods, strides с шагом записи, definitionOffsets с ModRecord. Не использовать адреса другой сессии."
+      },
       "menu": "4",
       "dropdown": "4/2",
       "content": "1/{slot}/0",

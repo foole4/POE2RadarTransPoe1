@@ -199,6 +199,7 @@ public partial class DevPlugin
             return Enumerable.Range(0,slots.Count).Where(i => addresses.Contains(Id(slots[i])))
                 .Select(i => new { offset = $"0x{i*8:X}", to = Id(slots[i]) }).ToArray();
         });
+        var itemInspection = snapshot.Read("item inspection",()=>InspectCell(ui,target,hover,Id,snapshot));
         var navigation = snapshot.Navigation(ui);
         if (GameController.IngameState?.IngameUi?.Address != root)
             throw new InvalidOperationException("UI changed during capture");
@@ -207,7 +208,7 @@ public partial class DevPlugin
             schema = "poe1-element/1", started, finished = DateTimeOffset.UtcNow, hidden,
             window = new { width = window.Width, height = window.Height }, cursor = new { x,y },
             root = Id(root), hover = Id(hover?.Address ?? 0), target = Id(target?.Address ?? 0), beforeClick = previous,
-            targetToRoot = path, links, nodes, navigation, snapshot.Errors, snapshot.Limited
+            targetToRoot = path, links, nodes, itemInspection, navigation, snapshot.Errors, snapshot.Limited
         };
     }
 }

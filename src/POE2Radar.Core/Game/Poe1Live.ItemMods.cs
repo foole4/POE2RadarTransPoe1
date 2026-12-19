@@ -72,45 +72,73 @@ public sealed partial class Poe1Live
             ? new(min,max,ms,crit) : null;
     }
 
+    // DAT rows can be packed. Only the UTF-16 string itself needs two-byte
+    // alignment. The generic skill reader requires both pointers to be aligned.
+    string? ModKey(nint row)
+    {
+        if (row<65536 || (long)row>=0x800000000000) return null;
+        var ptr=Ptr(row);
+        if (ptr==0 || (ptr&1)!=0) return null;
+        string id=Text(ptr,192);
+        return id.Length is >=2 and <192 && id.Any(char.IsAsciiLetter) &&
+            id.All(c=>char.IsAsciiLetterOrDigit(c)||c is '_' or '-' or '.') ? id : null;
+    }
+
+    static int ModCount(byte[] data,int off)
+    {
+        long first=ModLong(data,off),end=ModLong(data,off+8);
+        if (first<65536 || end<=first || end>=0x800000000000 || end-first>24*ModStride ||
+            (end-first)%ModStride!=0) return 0;
+        return (int)((end-first)/ModStride);
+    }
+
     ItemProperties? ReadProperties(nint item,string path)
     {
         var weapon=path.StartsWith("Metadata/Items/Weapons/",StringComparison.Ordinal) ? ReadWeapon(item) : null;
         var mods=Owned(item,"Mods\0"u8);
-        if (mods==0 && weapon==null) return null;
+
+        ItemProperties Missing(string reason)=>new(null,null,null,null,null,[],reason,weapon);
+        if (mods==0) return Missing("Компонент Mods не найден");
         var bytes=new byte[0x300];
-        ItemProperties Missing()=>new(null,null,null,null,null,[],"Mods не подтверждён",weapon);
-        if (mods==0 || read(mods,bytes)!=bytes.Length) return Missing();
+        int available=ReadPrefix(mods,bytes);
+        if (available<32) return Missing("Не удалось прочитать Mods");
 
         var affixes=new List<Affix>();
         var verified=new HashSet<int>();
-        int candidates=0;
-        for (int off=0x10;off<=bytes.Length-24 && affixes.Count<48;off+=8)
+        int candidates=0,readable=0,skipped=0;
+        for (int off=0x10;off<=available-16 && affixes.Count<48;off+=8)
         {
-            int count=VectorLength(bytes,off,ModStride,24);
-            if (count<=0 || ++candidates>12) continue;
+            int count=ModCount(bytes,off);
+            if (count==0) continue;
+            if (++candidates>16) break;
             var first=(nint)ModLong(bytes,off);
             var records=new byte[count*ModStride];
             if (read(first,records)!=records.Length) continue;
+            readable++;
             var group=new List<Affix>();
             for (int i=0;i<records.Length;i+=ModStride)
             {
-                var row=(nint)ModLong(records,i+0x28);
-                if (row<65536 || (long)row>=0x800000000000) break;
-                var key=DefinitionId(row);
-                if (key==null || key.Contains(' ')) break;
+                var key=ModKey((nint)ModLong(records,i+0x28));
+                if (key==null) continue;
                 group.Add(new(key,Rolls(records,i),off));
             }
-            if (group.Count!=count || Ptr(mods+off)!=first || Ptr(mods+off+8)!=first+records.Length) continue;
-            verified.Add(off);
+            if (group.Count==0 || Ptr(mods+off)!=first || Ptr(mods+off+8)!=first+records.Length) continue;
+            // A group with missing keys still has useful rolls, but cannot
+            // establish the layout of the header on its own.
+            if (group.Count==count && off+24<=available && VectorLength(bytes,off,ModStride,24)==count)
+                verified.Add(off);
+            skipped+=count-group.Count;
             affixes.AddRange(group);
         }
-        if (verified.Count==0) return Missing();
+        if (affixes.Count==0) return Missing(candidates==0 ? "Mods · нет непустых векторов с шагом 56" :
+            readable==0 ? $"Mods · не прочитаны векторы ({candidates})" :
+            $"Mods · векторов {readable}, ключи по +0x28 не распознаны");
         string? title=null,rarity=null;
         int? level=null,required=null;
         bool? identified=null;
         // Only report a header when a name vector, flags and a verified
         // modifier vector all agree with the candidate layout.
-        for (int off=0x10;off+0xE0<=bytes.Length;off+=8)
+        for (int off=0x10;off+0xE0<=available;off+=8)
         {
             int r=BitConverter.ToInt32(bytes,off+0x20);
             if (r is <0 or >3 || bytes[off+0x18]>1 || BitConverter.ToUInt32(bytes,off+0x1C)>16) continue;
@@ -144,6 +172,7 @@ public sealed partial class Poe1Live
         if (Ptr(mods+8)!=item) return null;
 
         return new(title,rarity,level,required,identified,affixes.ToArray(),
-            rarity==null ? "Прочитаны модификаторы · заголовок не подтверждён" : "Заголовок Mods · экспериментально",weapon);
+            (rarity==null ? "Прочитаны модификаторы · заголовок не подтверждён" : "Заголовок Mods · экспериментально")+
+            (skipped>0 ? $" · пропущено записей {skipped}" : ""),weapon);
     }
 }

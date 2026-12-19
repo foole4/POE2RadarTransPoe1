@@ -82,19 +82,21 @@ public sealed partial class Poe1Live
         return "node";
     }
 
-    string? PanelCaption(nint address,byte[] data)
+    string? PanelCaption(nint address,byte[] data,bool tab=false)
     {
-        for (int off=0x280;off+32<=data.Length;off+=8)
+        for (int off=tab?0x200:0x280;off+32<=data.Length;off+=8)
         {
             long len=BitConverter.ToInt64(data,off+16), cap=BitConverter.ToInt64(data,off+24);
             if (len is <1 or >192 || cap<len || cap>4096 || cap<7) continue;
             nint p=cap==7 ? address+off : (nint)BitConverter.ToInt64(data,off);
-            if (!AddressOk(p)) continue;
+            if (p<65536 || (long)p>=0x800000000000 || (p&1)!=0) continue;
             string text=Text(p,(int)len);
             if (text.Length!=len || !text.Any(char.IsLetterOrDigit) || text.Contains('�') ||
                 text.Any(c=>char.IsControl(c) && c!='\n' && c!='\r') ||
                 text.Contains("Metadata/") || text.Contains(".dds")) continue;
             text=text.Trim();
+            if (tab && (text.Length>48 || text.Any(char.IsControl) ||
+                text.EndsWith("_layout") || text.EndsWith("_icon") || text.EndsWith("_bar"))) continue;
             if (text.StartsWith("Fontin",StringComparison.OrdinalIgnoreCase) ||
                 text.Contains('/') || text.Contains('\\') ||
                 text is "right_icon" or "left_icon" or "fade_bar" or "content_layout" ||
@@ -227,6 +229,8 @@ public sealed partial class Poe1Live
         var pages=new List<(nint Address,bool? Visible)>();
         var seen=new HashSet<nint>();
         var buffer=new byte[0x500];
+        int hiddenMenuBudget=384;
+        var captionBuffer=new byte[0x700];
         while (queue.TryDequeue(out var work))
         {
             if (seen.Count>=5000 || (seen.Count%64==0 && seen.Count>0 && Elapsed()>90)) { limited=true; break; }
@@ -245,7 +249,17 @@ public sealed partial class Poe1Live
             var isRoot=work.Depth==0;
             bool itemPanel=work.Panel is "Stash" or "Guild Stash" or "Purchase" or "Inventory" or "Rewards" or "League" or "Atlas";
             var item=itemPanel && !isRoot && visible!=false ? ReadPanelItem(work.Address,buffer) : null;
-            string? caption=visible!=false || isRoot ? PanelCaption(work.Address,buffer) : null;
+            bool stash=work.Panel is "Stash" or "Guild Stash";
+            bool menu=stash && (path is "2/0/0/1/4" or "2/0/0/1/4/2" ||
+                path.StartsWith("2/0/0/1/4/2/")) && work.Depth<=12;
+            bool tab=stash && PanelKind(work.Panel,path,null) is ("tab" or "subtab");
+            string? caption=null;
+            if (tab && (visible!=false || menu))
+            {
+                var source=read(work.Address,captionBuffer)==captionBuffer.Length ? captionBuffer : buffer;
+                caption=PanelCaption(work.Address,source,true);
+            }
+            else if (visible!=false || isRoot) caption=PanelCaption(work.Address,buffer);
             var kind=isRoot ? "panel" : item!=null ? "item" : PanelKind(work.Panel,path,caption);
             if (work.Panel=="Inventory" && work.Depth==2 && work.Slot!=null) kind="slot";
             if (isRoot || kind=="page") pages.Add((work.Address,local));
@@ -256,7 +270,9 @@ public sealed partial class Poe1Live
                 pos=work.Origin;
             nodes.Add(new(work.Panel,path,kind,caption,local,visible,pos.X*scale,pos.Y*scale,
                 size.X*scale,size.Y*scale,work.Slot,null,null,null,null,item));
-            if (visible==false) continue;
+            // The dropdown owns the ordered labels even when closed. Preserve
+            // inherited visibility and never inspect hidden grids for items.
+            if (visible==false && (!menu || hiddenMenuBudget<=0)) continue;
             if (BitConverter.ToInt64(buffer,Ui.Children)==BitConverter.ToInt64(buffer,Ui.Children+8)) continue;
             if (work.Depth>=22) { limited=true; continue; }
             var list=ChildrenOf(work.Address,Ui.Children,stride,4096);
@@ -274,6 +290,11 @@ public sealed partial class Poe1Live
             {
                 if (queue.Count+seen.Count>=6000) { limited=true;break; }
                 if (!AddressOk(list[i])) continue;
+                if (visible==false)
+                {
+                    if (path=="2/0/0/1/4" && i!=2) continue;
+                    if (hiddenMenuBudget--<=0) { limited=true;break; }
+                }
                 var slot=shift is int delta ? Equipment.GetValueOrDefault(i-delta) : work.Slot;
                 queue.Enqueue(new(work.Panel,list[i],work.Address,isRoot?i.ToString():path+"/"+i,
                     pos,size,visible,slot,work.Depth+1));

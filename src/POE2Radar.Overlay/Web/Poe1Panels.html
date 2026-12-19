@@ -167,6 +167,17 @@ function describe(n){
  block([p?.status,n.panel+(n.slot?' · '+n.slot:'')+coord(n)],'origin');
  return info
 }
+function tabLabels(nodes,prefix,visual){
+ const buttons=nodes.filter(x=>x.path.startsWith(prefix)&&/^\d+$/.test(x.path.slice(prefix.length)));
+ const labels=[];
+ for(const b of buttons){
+  const children=nodes.filter(x=>x.path.startsWith(b.path+'/'));
+  if(visual&&!children.length)continue;
+  const label=children.find(x=>x.path===b.path+'/0/1'&&x.text)??[...children,b].filter(x=>x.text).sort((a,b)=>b.path.length-a.path.length)[0];
+  labels.push({x:b.x,index:Number(b.path.slice(prefix.length)),name:label?.text,path:label?.path})
+ }
+ return labels.sort((a,b)=>visual?a.x-b.x:a.index-b.index)
+}
 function showTabs(all,p,q,v){
  const container=$('layouts');
  for(const name of ['Stash','Guild Stash','Purchase']){
@@ -174,16 +185,21 @@ function showTabs(all,p,q,v){
   const nodes=all.filter(n=>n.panel===name);
   const pages=nodes.filter(n=>n.kind==='page').sort((a,b)=>a.path.localeCompare(b.path,'en',{numeric:true}));
   if(!pages.length)continue;
+  const menu=tabLabels(nodes,'2/0/0/1/4/2/',false);
+  const top=tabLabels(nodes,name==='Purchase'?'8/0/':'2/0/0/1/0/',true);
+  const count=pages.filter(x=>x.path.split('/').length<=6).length;
+  const at=i=>menu.find(b=>b.index===i&&b.name)??(top.length===count?top[i]:null);
   const card=el('section');card.append(el('strong',name));
   const grid=el('div',null,'grid');
   for(const n of pages){
    if(v&&vis(n.isVisible).toLowerCase()!==v)continue;
    const path=n.path.split('/'),id=+path.at(-1),nested=path.length>6;
-   const prefix=name==='Purchase'?'8/0/':nested?path.slice(0,8).join('/')+'/0/':'2/0/0/1/4/2/';
-   const label=nodes.find(x=>(x.path+'/').startsWith(prefix+id+'/')&&x.text)?.text;
-   const title=(nested?'Вкладка '+(+path[5]+1)+' → подвкладка ':'Вкладка ')+(id+1)+(label?' · '+label:'');
+   const source=nested?tabLabels(nodes,path.slice(0,8).join('/')+'/0/',true)[id]:at(id);
+   const parent=nested?(at(+path[5])?.name||'Вкладка '+(+path[5]+1))+' → ':'';
+   const title=parent+(source?.name||(nested?'Подвкладка ':'Вкладка ')+(id+1));
    if(q&&!title.toLowerCase().includes(q))continue;
    const row=el('article');
+   row.title=source?.path?'Подпись '+source.path:'Имя не прочитано';
    row.append(el('b',title),el('small',n.isVisible==null?'Видимость неизвестна':n.isVisible?'Открыта':'Скрыта',tone(n.isVisible)));
    if(n.isVisible){
     const items=nodes.filter(x=>x.item&&x.path.startsWith(n.path+'/'));
