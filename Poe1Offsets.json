@@ -18,7 +18,307 @@
     ],
     "status": {
       "reader": "Используется кодом. Зависит от версии клиента.",
-      "dynamic": "Найдено в прошлых логах. Проверять заново при смене области или клиента.",
+      "sourceGuide": "sourceConstants — объявления Poe1Offsets.cs, включая маски, размеры и резервные поля. readerDetails — дополнительные поля Poe1Live*.cs и гипотезы. Примеры иллюстративные, иногда показывают результат перехода по ссылке. Наличие в коде не подтверждает версию игры.",
+  "sourceConstants": {
+    "Root.Slot": {
+      "value": "0x46421C0",
+      "comment": "RVA указателя Game относительно базы PathOfExileSteam.exe"
+    },
+    "Root.Current": {
+      "value": "0x10",
+      "comment": "Game → Current, затем разыменование по +0 даёт State"
+    },
+    "Root.Area": {
+      "value": "0x218",
+      "comment": "State → текущая область"
+    },
+    "Root.Info": {
+      "value": "0xC0",
+      "comment": "Area → описание локации, код и имя",
+      "example": "The Mud Flats"
+    },
+    "Root.Character": {
+      "value": "0x980",
+      "comment": "Area → локальный персонаж",
+      "example": "Metadata/Characters/Dex/Dex"
+    },
+    "ItemMods.Implicit": {
+      "value": "0xC0",
+      "comment": "Mods → вектор собственных свойств базы",
+      "example": "FireAndColdResistImplicitRing1 = 16"
+    },
+    "ItemMods.Explicit": {
+      "value": "0xD8",
+      "comment": "Mods → вектор явных свойств",
+      "example": "ColdDamagePercent4 = 19"
+    },
+    "ItemMods.Enchanted": {
+      "value": "0xF0",
+      "comment": "Mods → вектор зачарований"
+    },
+    "ItemMods.Stride": {
+      "value": "0x38",
+      "comment": "Размер записи модификатора в байтах"
+    },
+    "ItemMods.Definition": {
+      "value": "0x28",
+      "comment": "Запись модификатора → определение с ключом"
+    },
+    "Ui.InGameUi": {
+      "value": "0x290",
+      "comment": "State → корень интерфейса"
+    },
+    "Ui.AlternateUi": {
+      "value": "0xBE8",
+      "comment": "Резервный кандидат корня UI"
+    },
+    "Ui.Hover": {
+      "value": "0x840",
+      "comment": "Наведение в State"
+    },
+    "Ui.Ground": {
+      "value": "0x728",
+      "comment": "InGameUi → наземные подписи",
+      "example": "Waypoint"
+    },
+    "Ui.HoveredLabel": {
+      "value": "0x500",
+      "comment": "Ground → подпись под курсором"
+    },
+    "Ui.Children": {
+      "value": "0xC0",
+      "comment": "Начало массива дочерних элементов"
+    },
+    "Ui.Parent": {
+      "value": "0x1E0",
+      "comment": "Родитель элемента"
+    },
+    "Ui.Position": {
+      "value": "0x144",
+      "comment": "Локальная позиция XY"
+    },
+    "Ui.Size": {
+      "value": "0x268",
+      "comment": "Размер элемента XY"
+    },
+    "Ui.Inventory": {
+      "value": "0x668",
+      "comment": "Панель инвентаря"
+    },
+    "Ui.InventoryAlias": {
+      "value": "0x578",
+      "comment": "Альтернативная ссылка на инвентарь"
+    },
+    "Ui.Stash": {
+      "value": "0x670",
+      "comment": "Личный сундук"
+    },
+    "Ui.GuildStash": {
+      "value": "0x678",
+      "comment": "Гильдейский сундук"
+    },
+    "Ui.NpcDialog": {
+      "value": "0x820",
+      "comment": "Диалог NPC"
+    },
+    "Ui.Rewards": {
+      "value": "0x830",
+      "comment": "Выбор награды"
+    },
+    "Ui.SkillBar": {
+      "value": "0x4C0",
+      "comment": "Панель навыков"
+    },
+    "Ui.Purchase": {
+      "value": "0x840",
+      "comment": "Окно покупки"
+    },
+    "Ui.Atlas": {
+      "value": "0x6A0",
+      "comment": "Панель атласа"
+    },
+    "Ui.World": {
+      "value": "0x6D8",
+      "comment": "Карта мира"
+    },
+    "Ui.Options": {
+      "value": "0xBA0",
+      "comment": "Настройки"
+    },
+    "Ui.League": {
+      "value": "0xE00",
+      "comment": "Панель механики лиги"
+    },
+    "Ui.Item": {
+      "value": "0x450",
+      "comment": "Узел панели → предмет",
+      "example": "Two-Stone Ring"
+    },
+    "Ui.GroundChildIndex": {
+      "value": "6",
+      "comment": "Индекс дочернего элемента Ground с нуля"
+    },
+    "Ui.GroupCount": {
+      "value": "2",
+      "comment": "Число групп подписей"
+    },
+    "Ui.GroupStride": {
+      "value": "72",
+      "comment": "Размер записи группы в байтах"
+    },
+    "Ui.LabelStride": {
+      "value": "32",
+      "comment": "Размер строки подписи в байтах"
+    },
+    "Ui.EntityId": {
+      "value": "28",
+      "comment": "Строка подписи → uint32 ID владельца",
+      "example": 42
+    },
+    "Ui.VisibleBit": {
+      "value": "0x800",
+      "comment": "Битовая маска видимости, проверять и предков",
+      "example": "(flags & 0x800) != 0"
+    },
+    "Ui.ReferenceHeight": {
+      "value": "1600",
+      "comment": "Эталонная высота UI для пересчёта масштаба"
+    },
+    "Ui.WorldItem": {
+      "value": "Metadata/MiscellaneousObjects/WorldItem",
+      "comment": "Путь объекта лута, строка"
+    },
+    "Ui.TextCandidates": {
+      "value": [
+        "0x2F8",
+        "0x358",
+        "0x308",
+        "0x388"
+      ],
+      "comment": "Старые кандидаты текста, требуют проверки"
+    }
+  },
+  "readerDetails": {
+    "PanelItem.Item": {
+      "value": "0x450, 0x380",
+      "comment": "Кандидаты указателя на предмет. Проверяются Metadata и повторное чтение",
+      "example": "Metadata/Items/Rings/Ring14"
+    },
+    "Stack.quantity": {
+      "value": "0x18",
+      "comment": "Число предметов i32",
+      "example": "40"
+    },
+    "Quality.value": {
+      "value": "0x18",
+      "comment": "Качество i32",
+      "example": "20"
+    },
+    "Sockets.item": {
+      "value": "0x48 + 8*i",
+      "comment": "Указатель на камень в гнезде i",
+      "example": "гнездо 1 → +0x50 при нумерации с нуля"
+    },
+    "SkillGem.level": {
+      "value": "0x2C, 0x1C, 0x24, 0x34",
+      "comment": "Кандидаты i32. Опыт по -4, границы опыта по +4 и +8 относительно уровня",
+      "example": "12"
+    },
+    "Weapon.row": {
+      "value": "0x28",
+      "comment": "Указатель на строку базовых характеристик"
+    },
+    "WeaponRow.stats": {
+      "value": "0x14, 0x18, 0x1C, 0x20",
+      "comment": "Четыре i32, минимум и максимум урона, мс атаки, крит"
+    },
+    "Buffs.vector": {
+      "value": "0x10..0x300 step 8",
+      "comment": "Поиск вектора эффектов",
+      "example": "0x160"
+    },
+    "Buff.definition": {
+      "value": "0x8",
+      "comment": "Указатель на описание эффекта"
+    },
+    "Buff.maximum": {
+      "value": "0x18",
+      "comment": "Максимум таймера float",
+      "example": "10.0"
+    },
+    "Buff.timer": {
+      "value": "0x1C",
+      "comment": "Текущее время float",
+      "example": "3.5"
+    },
+    "Buff.count": {
+      "value": "0x42",
+      "comment": "Счётчик u16, смысл зависит от эффекта",
+      "example": "3"
+    },
+    "Actor.skills": {
+      "value": "0x300..0xA00 step 8",
+      "comment": "Поиск вектора навыков"
+    },
+    "Skill.id": {
+      "value": "0x10",
+      "comment": "Идентификатор u16"
+    },
+    "Skill.effects": {
+      "value": "0x18",
+      "comment": "Указатель на эффекты и определение навыка"
+    },
+    "Skill.uses": {
+      "value": "0x84",
+      "comment": "Кандидат счётчика использований i32, не подтверждён для всех навыков"
+    },
+    "AtlasNode.map": {
+      "value": "0x350",
+      "comment": "Кандидат прямой ссылки, поиск в 0x280..0x500",
+      "example": "Lookout"
+    },
+    "Panel.flags": {
+      "value": "0x1E8..0x260 step 4",
+      "comment": "Поиск поля видимости, дополнительная маска активности 0x2000",
+      "example": "0x1E8"
+    },
+    "Element.self": {
+      "value": "0x8, 0x28",
+      "comment": "Ссылка на тот же узел для проверки структуры"
+    },
+    "LabelBox.modern": {
+      "value": "0xB8, 0x100, 0x108, 0x118, 0x168, 0x172, 0x270",
+      "comment": "Ветка TryBox. Родитель, позиция, поправка, множитель, флаги, режим масштаба, размер"
+    },
+    "LabelBox.legacy": {
+      "value": "0x148, 0x140",
+      "comment": "Варианты родителя. Размер по parentOffset + 0x50, флаги по parentOffset + 8"
+    },
+    "LabelBox.scroll": {
+      "value": "0x400",
+      "comment": "Маска прокрутки"
+    },
+    "Positioned.GridPosition": {
+      "value": "0x34",
+      "comment": "Только layoutHints, в программе Grid вычисляется",
+      "example": "903, 1048"
+    },
+    "Positioned.WorldPosition": {
+      "value": "0x44",
+      "comment": "Только layoutHints, не заменяет Render"
+    },
+    "AreaCode": {
+      "value": "Info + 0",
+      "comment": "Указатель UTF16",
+      "example": "1_1_3"
+    },
+    "AreaIdentity": {
+      "value": "IdentityOffsets.json",
+      "comment": "Значения примера из ExileApi, байтовые смещения локальны",
+      "example": "InstanceId -358933634, Hash 2855009146"
+    }
+  },
+  "dynamic": "Найдено в прошлых логах. Проверять заново при смене области или клиента.",
       "observed": "Совпадение ссылок в снимках одной сессии. Не гарантирует постоянство.",
       "candidate": "Гипотеза или резервная разметка.",
       "interop": "Положение поля в описании структуры DLL. База структуры внутри объекта может быть смещена."
@@ -141,6 +441,306 @@
       "referenceHeight": 1600,
       "ownerSearch": "Ground + 0x180, окно 0x680 байт",
       "textSearch": "0x100..0x420 шаг 8, длина +0x10, capacity +0x18. Точного единого поля текста нет."
+    }
+  },
+  "sourceGuide": "sourceConstants — объявления Poe1Offsets.cs, включая маски, размеры и резервные поля. readerDetails — дополнительные поля Poe1Live*.cs и гипотезы. Примеры иллюстративные, иногда показывают результат перехода по ссылке. Наличие в коде не подтверждает версию игры.",
+  "sourceConstants": {
+    "Root.Slot": {
+      "value": "0x46421C0",
+      "comment": "RVA указателя Game относительно базы PathOfExileSteam.exe"
+    },
+    "Root.Current": {
+      "value": "0x10",
+      "comment": "Game → Current, затем разыменование по +0 даёт State"
+    },
+    "Root.Area": {
+      "value": "0x218",
+      "comment": "State → текущая область"
+    },
+    "Root.Info": {
+      "value": "0xC0",
+      "comment": "Area → описание локации, код и имя",
+      "example": "The Mud Flats"
+    },
+    "Root.Character": {
+      "value": "0x980",
+      "comment": "Area → локальный персонаж",
+      "example": "Metadata/Characters/Dex/Dex"
+    },
+    "ItemMods.Implicit": {
+      "value": "0xC0",
+      "comment": "Mods → вектор собственных свойств базы",
+      "example": "FireAndColdResistImplicitRing1 = 16"
+    },
+    "ItemMods.Explicit": {
+      "value": "0xD8",
+      "comment": "Mods → вектор явных свойств",
+      "example": "ColdDamagePercent4 = 19"
+    },
+    "ItemMods.Enchanted": {
+      "value": "0xF0",
+      "comment": "Mods → вектор зачарований"
+    },
+    "ItemMods.Stride": {
+      "value": "0x38",
+      "comment": "Размер записи модификатора в байтах"
+    },
+    "ItemMods.Definition": {
+      "value": "0x28",
+      "comment": "Запись модификатора → определение с ключом"
+    },
+    "Ui.InGameUi": {
+      "value": "0x290",
+      "comment": "State → корень интерфейса"
+    },
+    "Ui.AlternateUi": {
+      "value": "0xBE8",
+      "comment": "Резервный кандидат корня UI"
+    },
+    "Ui.Hover": {
+      "value": "0x840",
+      "comment": "Наведение в State"
+    },
+    "Ui.Ground": {
+      "value": "0x728",
+      "comment": "InGameUi → наземные подписи",
+      "example": "Waypoint"
+    },
+    "Ui.HoveredLabel": {
+      "value": "0x500",
+      "comment": "Ground → подпись под курсором"
+    },
+    "Ui.Children": {
+      "value": "0xC0",
+      "comment": "Начало массива дочерних элементов"
+    },
+    "Ui.Parent": {
+      "value": "0x1E0",
+      "comment": "Родитель элемента"
+    },
+    "Ui.Position": {
+      "value": "0x144",
+      "comment": "Локальная позиция XY"
+    },
+    "Ui.Size": {
+      "value": "0x268",
+      "comment": "Размер элемента XY"
+    },
+    "Ui.Inventory": {
+      "value": "0x668",
+      "comment": "Панель инвентаря"
+    },
+    "Ui.InventoryAlias": {
+      "value": "0x578",
+      "comment": "Альтернативная ссылка на инвентарь"
+    },
+    "Ui.Stash": {
+      "value": "0x670",
+      "comment": "Личный сундук"
+    },
+    "Ui.GuildStash": {
+      "value": "0x678",
+      "comment": "Гильдейский сундук"
+    },
+    "Ui.NpcDialog": {
+      "value": "0x820",
+      "comment": "Диалог NPC"
+    },
+    "Ui.Rewards": {
+      "value": "0x830",
+      "comment": "Выбор награды"
+    },
+    "Ui.SkillBar": {
+      "value": "0x4C0",
+      "comment": "Панель навыков"
+    },
+    "Ui.Purchase": {
+      "value": "0x840",
+      "comment": "Окно покупки"
+    },
+    "Ui.Atlas": {
+      "value": "0x6A0",
+      "comment": "Панель атласа"
+    },
+    "Ui.World": {
+      "value": "0x6D8",
+      "comment": "Карта мира"
+    },
+    "Ui.Options": {
+      "value": "0xBA0",
+      "comment": "Настройки"
+    },
+    "Ui.League": {
+      "value": "0xE00",
+      "comment": "Панель механики лиги"
+    },
+    "Ui.Item": {
+      "value": "0x450",
+      "comment": "Узел панели → предмет",
+      "example": "Two-Stone Ring"
+    },
+    "Ui.GroundChildIndex": {
+      "value": "6",
+      "comment": "Индекс дочернего элемента Ground с нуля"
+    },
+    "Ui.GroupCount": {
+      "value": "2",
+      "comment": "Число групп подписей"
+    },
+    "Ui.GroupStride": {
+      "value": "72",
+      "comment": "Размер записи группы в байтах"
+    },
+    "Ui.LabelStride": {
+      "value": "32",
+      "comment": "Размер строки подписи в байтах"
+    },
+    "Ui.EntityId": {
+      "value": "28",
+      "comment": "Строка подписи → uint32 ID владельца",
+      "example": 42
+    },
+    "Ui.VisibleBit": {
+      "value": "0x800",
+      "comment": "Битовая маска видимости, проверять и предков",
+      "example": "(flags & 0x800) != 0"
+    },
+    "Ui.ReferenceHeight": {
+      "value": "1600",
+      "comment": "Эталонная высота UI для пересчёта масштаба"
+    },
+    "Ui.WorldItem": {
+      "value": "Metadata/MiscellaneousObjects/WorldItem",
+      "comment": "Путь объекта лута, строка"
+    },
+    "Ui.TextCandidates": {
+      "value": [
+        "0x2F8",
+        "0x358",
+        "0x308",
+        "0x388"
+      ],
+      "comment": "Старые кандидаты текста, требуют проверки"
+    }
+  },
+  "readerDetails": {
+    "PanelItem.Item": {
+      "value": "0x450, 0x380",
+      "comment": "Кандидаты указателя на предмет. Проверяются Metadata и повторное чтение",
+      "example": "Metadata/Items/Rings/Ring14"
+    },
+    "Stack.quantity": {
+      "value": "0x18",
+      "comment": "Число предметов i32",
+      "example": "40"
+    },
+    "Quality.value": {
+      "value": "0x18",
+      "comment": "Качество i32",
+      "example": "20"
+    },
+    "Sockets.item": {
+      "value": "0x48 + 8*i",
+      "comment": "Указатель на камень в гнезде i",
+      "example": "гнездо 1 → +0x50 при нумерации с нуля"
+    },
+    "SkillGem.level": {
+      "value": "0x2C, 0x1C, 0x24, 0x34",
+      "comment": "Кандидаты i32. Опыт по -4, границы опыта по +4 и +8 относительно уровня",
+      "example": "12"
+    },
+    "Weapon.row": {
+      "value": "0x28",
+      "comment": "Указатель на строку базовых характеристик"
+    },
+    "WeaponRow.stats": {
+      "value": "0x14, 0x18, 0x1C, 0x20",
+      "comment": "Четыре i32, минимум и максимум урона, мс атаки, крит"
+    },
+    "Buffs.vector": {
+      "value": "0x10..0x300 step 8",
+      "comment": "Поиск вектора эффектов",
+      "example": "0x160"
+    },
+    "Buff.definition": {
+      "value": "0x8",
+      "comment": "Указатель на описание эффекта"
+    },
+    "Buff.maximum": {
+      "value": "0x18",
+      "comment": "Максимум таймера float",
+      "example": "10.0"
+    },
+    "Buff.timer": {
+      "value": "0x1C",
+      "comment": "Текущее время float",
+      "example": "3.5"
+    },
+    "Buff.count": {
+      "value": "0x42",
+      "comment": "Счётчик u16, смысл зависит от эффекта",
+      "example": "3"
+    },
+    "Actor.skills": {
+      "value": "0x300..0xA00 step 8",
+      "comment": "Поиск вектора навыков"
+    },
+    "Skill.id": {
+      "value": "0x10",
+      "comment": "Идентификатор u16"
+    },
+    "Skill.effects": {
+      "value": "0x18",
+      "comment": "Указатель на эффекты и определение навыка"
+    },
+    "Skill.uses": {
+      "value": "0x84",
+      "comment": "Кандидат счётчика использований i32, не подтверждён для всех навыков"
+    },
+    "AtlasNode.map": {
+      "value": "0x350",
+      "comment": "Кандидат прямой ссылки, поиск в 0x280..0x500",
+      "example": "Lookout"
+    },
+    "Panel.flags": {
+      "value": "0x1E8..0x260 step 4",
+      "comment": "Поиск поля видимости, дополнительная маска активности 0x2000",
+      "example": "0x1E8"
+    },
+    "Element.self": {
+      "value": "0x8, 0x28",
+      "comment": "Ссылка на тот же узел для проверки структуры"
+    },
+    "LabelBox.modern": {
+      "value": "0xB8, 0x100, 0x108, 0x118, 0x168, 0x172, 0x270",
+      "comment": "Ветка TryBox. Родитель, позиция, поправка, множитель, флаги, режим масштаба, размер"
+    },
+    "LabelBox.legacy": {
+      "value": "0x148, 0x140",
+      "comment": "Варианты родителя. Размер по parentOffset + 0x50, флаги по parentOffset + 8"
+    },
+    "LabelBox.scroll": {
+      "value": "0x400",
+      "comment": "Маска прокрутки"
+    },
+    "Positioned.GridPosition": {
+      "value": "0x34",
+      "comment": "Только layoutHints, в программе Grid вычисляется",
+      "example": "903, 1048"
+    },
+    "Positioned.WorldPosition": {
+      "value": "0x44",
+      "comment": "Только layoutHints, не заменяет Render"
+    },
+    "AreaCode": {
+      "value": "Info + 0",
+      "comment": "Указатель UTF16",
+      "example": "1_1_3"
+    },
+    "AreaIdentity": {
+      "value": "IdentityOffsets.json",
+      "comment": "Значения примера из ExileApi, байтовые смещения локальны",
+      "example": "InstanceId -358933634, Hash 2855009146"
     }
   },
   "dynamic": {
@@ -466,7 +1066,7 @@
   "notResolved": [
     "Фиксированные адреса ServerData, Buffs и Actor от объектов клиента",
     "Идентификаторы вкладок гильдии и соответствие всех вкладок серверным контейнерам",
-    "Идентификаторы товаров, цены, карта назначения Waypoint, названия узлов Atlas и точные действия кнопок без текста",
+    "Идентификаторы товаров, цены, карта назначения Waypoint, устойчивое определение всех названий узлов Atlas и точные действия кнопок без текста",
     "Масштаб и видимость произвольной панели по сырой памяти"
   ],
   "interop_notes": "Из layoutHints в прежних panels. Разметка Marshal.OffsetOf. Не складывать с адресом сущности без проверки начала структуры. EndMarker — граница, не поле данных.",
