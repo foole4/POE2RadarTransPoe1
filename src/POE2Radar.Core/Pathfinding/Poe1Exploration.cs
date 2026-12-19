@@ -457,6 +457,18 @@ public sealed partial class Poe1Exploration : IDisposable
 
     public void Recover()
     {
+        // Retry a failed worker without discarding recorded coverage.
+        if (loading is { IsCompleted:true, IsCompletedSuccessfully:false })
+        {
+            loading=null;
+            Stop();
+            return;
+        }
+        if (planning is { IsCompleted:true, IsCompletedSuccessfully:false } || connector!=null && rendered.Length<2)
+        {
+            Stop();
+            return;
+        }
         if (walk == null || terrain == null || last < 0 || rendered.Length < 2) return;
         var next = rendered[1];
         int w = terrain.Width;
@@ -555,7 +567,7 @@ public sealed partial class Poe1Exploration : IDisposable
             current.Visited += current.Mark(current.Seen,cell,last);
             last = cell;
         }
-        int remaining = (int)Math.Ceiling(current.Total*percent/100d)-current.Visited;
+        int remaining = (int)Math.Ceiling((double)current.Total*percent/100)-current.Visited;
         if (remaining <= 0) { Stop(); return State("complete"); }
         if (planning is { IsCompleted: true })
         {

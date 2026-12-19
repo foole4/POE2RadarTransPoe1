@@ -33,7 +33,7 @@ internal sealed class Runtime : IDisposable
     readonly HashSet<int> pressed=[];
     uint zone;
     PlatformOptions? options;
-    long started;
+    long started,resumeAfter;
     static readonly (int Key,string Name)[] Interrupts=[
         (27,"Esc"),(1,"ЛКМ"),(2,"ПКМ"),(18,"Alt"),(13,"Enter"),(16,"Shift"),(17,"Ctrl")
     ];
@@ -45,7 +45,7 @@ internal sealed class Runtime : IDisposable
     ];
     void Stop(string message)
     {
-        input.Reset(); queue.Clear(); Status=message;
+        input.Reset(); resumeAfter=0; queue.Clear(); Status=message;
     }
     public void Tick(nint hwnd,bool active,Poe1Live.Frame? frame,Poe1Live.PanelSnapshot? panels,
         Poe1Live.ScreenLabel[] labels,Poe1Live live,Poe1Exploration explorer,Poe1Settings settings,
@@ -61,7 +61,8 @@ internal sealed class Runtime : IDisposable
                 pressed.Remove(key);return false;
             }
             var requests=Bindings.Where(b=>Edge(b.Key)).ToArray();
-            var interrupt=Interrupts.FirstOrDefault(k=>PlatformInput.Down(k.Key));
+            bool mapping=queue.TryPeek(out var running) && running.Job is Modules.Map;
+            var interrupt=Interrupts.FirstOrDefault(k=>(!mapping || k.Key!=2) && PlatformInput.Down(k.Key));
             string? stop=!active ? "окно игры неактивно или не отслеживается" :
                 interrupt.Key!=0 ? "ввод · "+interrupt.Name :
                 input.Aborted ? "защита ввода · потеря фокуса, Esc или задержка более 650 мс" :
@@ -75,6 +76,13 @@ internal sealed class Runtime : IDisposable
                 return;
             }
             if(queue.Any(j=>requests.Any(b=>b.Key==j.Key))){Stop("Отменено");return;}
+            if(mapping && PlatformInput.Down(2)) resumeAfter=now+400;
+            if(mapping && now<resumeAfter)
+            {
+                input.Release();
+                Status="Map · пауза по ПКМ";
+                return;
+            }
             long age=Environment.TickCount64-now;
             if(frame==null || age>=500)
             {
@@ -82,7 +90,7 @@ internal sealed class Runtime : IDisposable
                 {
                     input.Release();
                     Status=frame==null?"Нет кадра игры":$"Задержка кадра · {age} мс";
-                    if(job.Job is not Modules.Map || Environment.TickCount64-started>3000)
+                    if(job.Job is not Modules.Map)
                         Stop("Стоп · "+Status);
                 }
                 return;
@@ -97,7 +105,7 @@ internal sealed class Runtime : IDisposable
             if(panels==null || panels.FlagOffset==null || panels.Nodes.Length==0 || (DateTimeOffset.UtcNow-panels.Time).TotalMilliseconds>850)
             {
                 input.Release();Status="Ожидание панелей";
-                if(now-started>3000) Stop("Нет свежих данных панелей");
+                if(current.Job is not Modules.Map && now-started>3000) Stop("Нет свежих данных панелей");
                 return;
             }
             started=now;
