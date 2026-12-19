@@ -30,6 +30,7 @@ public sealed class Poe1Server : IDisposable
     public volatile Poe1Live.PanelSnapshot? Panels;
     volatile Snapshot snapshot = new(null, "Waiting", false, "", [], []);
     volatile Poe1Settings settings = new();
+    public volatile string MoveStatus = "Ожидание F9";
     public Poe1Settings Settings => settings;
     public string Url => origin + "/";
 
@@ -48,7 +49,7 @@ public sealed class Poe1Server : IDisposable
         try
         {
             var loaded = JsonSerializer.Deserialize<Poe1Settings>(File.ReadAllText(file), Json);
-            if (loaded?.Valid() == true) settings = loaded;
+            if (loaded?.Valid() == true) settings = loaded with { ExploreInput = false };
             else Console.Error.WriteLine($"Invalid settings: {file}");
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
@@ -168,7 +169,7 @@ public sealed class Poe1Server : IDisposable
                 Send(new
                 {
                     session, view.Status, view.MapOpen, frame?.Code, frame?.Name, frame?.Generation, frame?.Route,
-                    frame?.Routes, frame?.Exploration, rooms = frame?.Rooms, frame?.TileStatus, tileCount = frame?.Tiles.Count,
+                    frame?.Routes, frame?.Exploration, moveStatus = MoveStatus, rooms = frame?.Rooms, frame?.TileStatus, tileCount = frame?.Tiles.Count,
                     x = frame?.Grid.X, y = frame?.Grid.Y, width = frame?.Map?.Width, height = frame?.Map?.Height,
                     tree = frame?.TreeOffset, gridVector = frame?.GridOffset,
                     exits = frame?.KnownExits.Select(d => new { d.Path, x = d.Grid?.X, y = d.Grid?.Y }),

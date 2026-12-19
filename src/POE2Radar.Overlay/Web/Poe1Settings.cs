@@ -43,6 +43,9 @@ public sealed record Poe1Settings
     public bool Terrain { get; init; } = true;
     public bool HideDoodads { get; init; } = true;
     public bool Explore { get; init; }
+    public bool ExploreInput { get; init; }
+    public int LookAhead { get; init; } = 25;
+    public float MoveScale { get; init; } = 10;
     public bool ShowVision { get; init; } = true;
     public int ExplorePercent { get; init; } = 90;
     public int VisionRadius { get; init; } = 45;
@@ -91,6 +94,7 @@ public sealed record Poe1Settings
 
     public bool Valid() => Panels?.Valid() == true && Plugins?.Valid() == true && Monsters is {Count:6} &&
         new Poe1Settings().Monsters.Keys.All(k => Monsters.TryGetValue(k,out var m) && StyleValid(m,14)) &&
+        LookAhead is >= 20 and <= 30 && MoveScale is >= 3 and <= 18 &&
         VisionRadius is >= 10 and <= 150 && ExplorePercent is >= 80 and <= 100 &&
         WallClearance is >= 0 and <= POE2Radar.Core.Pathfinding.Poe1Clearance.Limit &&
         Scale is >= .1f and <= 5 && PanelScale is >= .5f and <= 6 &&

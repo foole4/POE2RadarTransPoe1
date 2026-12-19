@@ -170,7 +170,12 @@ header a{color:var(--gold)}header{flex-wrap:wrap}
 <div id="exploreRanges"></div>
 <progress id="exploreBar" value="0" max="100" style="width:100%;accent-color:var(--gold)"></progress>
 <div id="exploreStatus" class="hint"></div>
-<p class="hint">Клетка текущего участка открывается, как только попадает в круг обзора. Золотая линия ведёт туда, откуда можно открыть больше новой площади за короткий путь. Обход заканчивается при заданном проценте. Отключение обхода сбрасывает прогресс.</p>
+<p class="hint">Клетка текущего участка открывается, как только попадает в круг обзора. Золотая линия ведёт туда, откуда можно открыть больше новой площади за короткий путь. Обход заканчивается при заданном проценте. Отклонения засчитываются. При возвращении прогресс восстанавливается по коду и геометрии карты.</p>
+<details><summary>Тест движения · Q / Move only</summary>
+<label class="toggle"><input type="checkbox" data-key="exploreInput"> Разрешить тест по F9 до перезапуска</label>
+<div id="moveRanges"></div>
+<p class="hint">Назначьте на Q только движение. Закройте чат и меню. Карту Tab можно оставить открытой. В игре нажмите F9 для старта, повторно F9 или Esc для остановки. Тест перемещает курсор и удерживает Q. На поворотах прицел ближе. Масштаб приблизительный и рассчитан для высоты 1080 px.</p>
+<small id="moveStatus" role="status"></small></details>
 <div class="toolbar modes">
 <button id="dumpMap">Скачать дамп карты</button>
 <button id="dumpBoss">Я у босса · скачать и показать тайлы</button>
@@ -227,7 +232,7 @@ header a{color:var(--gold)}header{flex-wrap:wrap}
 'use strict';
 const $=id=>document.getElementById(id);
 const names={player:'Игрок',monster:'Монстры',npc:'NPC',chest:'Сундуки',transition:'Переходы',other:'Прочее'};
-const sliders={explorePercent:['Покрытие, %',80,100,1],visionRadius:['Радиус обзора, кл.',10,150,1],wallClearance:['Отступ от стен, кл.',0,12,1],scale:['Масштаб Tab',0.1,5,.01],offsetX:['Сдвиг X, px',-1500,1500,1],offsetY:['Сдвиг Y, px',-1500,1500,1],opacity:['Плотность слоя Tab',0,1,.01],panelScale:['Масштаб панели',.5,6,.1]};
+const sliders={lookAhead:['Упреждение, кл.',20,30,1],moveScale:['Масштаб, пикс./кл.',3,18,.5],explorePercent:['Покрытие, %',80,100,1],visionRadius:['Радиус обзора, кл.',10,150,1],wallClearance:['Отступ от стен, кл.',0,12,1],scale:['Масштаб Tab',0.1,5,.01],offsetX:['Сдвиг X, px',-1500,1500,1],offsetY:['Сдвиг Y, px',-1500,1500,1],opacity:['Плотность слоя Tab',0,1,.01],panelScale:['Масштаб панели',.5,6,.1]};
 let settings,frame,terrain,terrainId='',overview=false,saveTimer,revision=0,queue=Promise.resolve();
 async function get(url,options){
   const response=await fetch(url,options);
@@ -279,7 +284,7 @@ function controls(){
     el.checked=settings[el.dataset.key];
     el.onchange=()=>{settings[el.dataset.key]=el.checked;changed()};
   });
-  $('ranges').replaceChildren();$('exploreRanges').replaceChildren();
+  $('ranges').replaceChildren();$('exploreRanges').replaceChildren();$('moveRanges').replaceChildren();
   for(const [key,[name,min,max,step]] of Object.entries(sliders)){
     const group=document.createElement('div');
     group.className='calibrate'; group.textContent=name;
@@ -296,7 +301,7 @@ function controls(){
       };
       el.onchange=()=>{el.value=settings[key]};
     }
-    $(key==='explorePercent'||key==='visionRadius'?'exploreRanges':'ranges').append(group);
+    $(key==='lookAhead'||key==='moveScale'?'moveRanges':key==='explorePercent'||key==='visionRadius'?'exploreRanges':'ranges').append(group);
   }
   legend();
 }
@@ -656,10 +661,11 @@ function surveyStatus(){
   const e=frame?.exploration;
   const pct=e?.total?100*e.visited/e.total:0;
   $('exploreBar').value=pct;
-  const names={mapping:'Определяю доступный участок',planning:'Расчёт обхода',ready:'Маршрут готов',
+  $('moveStatus').textContent=settings?.exploreInput?frame?.moveStatus||'Ожидание':'Тест выключен';
+  const names={joining:'Строю подход к маршруту',finished:'Конец пути · для продолжения выключите и включите обход',mapping:'Определяю доступный участок',planning:'Расчёт обхода',ready:'Маршрут готов',
     complete:'Цель достигнута',offGrid:'Ожидание проходимой клетки',error:'Ошибка расчёта. Выключите обход и включите снова.'};
   $('exploreStatus').textContent=e?(names[e.status]||e.status)+' · '+(Math.floor(pct*10)/10).toFixed(1)+
-    '% из '+e.goal+'% · '+e.visited+' / '+e.total+' кл. · радиус '+e.radius:
+    '% из '+e.goal+'% · '+e.visited+' / '+e.total+' кл. · радиус '+e.radius+' · '+e.layout+(e.resumed?' · прогресс восстановлен':'')+(e.diskError?' · ошибка файла прогресса':''):
     settings?.explore?'Ожидание карты':'Обход выключен';
 }
 function goals(){

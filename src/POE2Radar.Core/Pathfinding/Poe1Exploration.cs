@@ -3,11 +3,11 @@ using POE2Radar.Core.Game;
 
 namespace POE2Radar.Core.Pathfinding;
 
-public sealed record ExplorationState(string Status, int Radius, int Goal, int Visited, int Total, PathCell[] Points);
+public sealed record ExplorationState(string Status, int Radius, int Goal, int Visited, int Total, PathCell[] Points, string Layout, bool Resumed, bool DiskError);
 
 // Only the render thread updates real coverage. Planning runs on a private copy
 // so a proposed walk can never contribute to the player's progress.
-public sealed class Poe1Exploration : IDisposable
+public sealed partial class Poe1Exploration : IDisposable
 {
     static readonly (int X,int Y)[] Steps = [(1,0),(-1,0),(0,1),(0,-1),(1,1),(-1,-1),(1,-1),(-1,1)];
     sealed class Section(Poe2Live.TerrainData map, int radius)
@@ -106,7 +106,7 @@ public sealed class Poe1Exploration : IDisposable
 
         // Compare new area per travel cost at reachable viewpoints, including
         // viewpoints already visited by the edge of an earlier circle.
-        public List<int> Plan(int start, BitArray covered, int remaining, int clearance, CancellationToken token)
+        public List<int> Plan(int start, BitArray covered, int remaining, int clearance, bool resume, CancellationToken token)
         {
             var walls = clearance > 0 ? new Poe1Clearance(map) : null;
             var weights = Poe1Clearance.Weights(clearance);
@@ -166,13 +166,15 @@ public sealed class Poe1Exploration : IDisposable
                 while (Pop(out int u,out float cost))
                 {
                     if ((touched.Count & 2047) == 0) token.ThrowIfCancellationRequested();
+                    // On re-entry reconnect by path cost to the nearest frontier.
+                    if (resume && !covered[u]) { end = u; break; }
                     if (cost > horizon) break;
                     int x = u%W, y = u/W;
                     // Sample one low-cost point per small block. Always examine
                     // the first hidden cell too, even for a one-cell remnant.
                     int bucket = y/spacing*columns + x/spacing;
                     bool fallback = !checkedHidden && !covered[u];
-                    if (sampled[bucket] != pass || fallback)
+                    if (!resume && (sampled[bucket] != pass || fallback))
                     {
                         sampled[bucket] = pass;
                         checkedHidden |= fallback;
@@ -202,6 +204,7 @@ public sealed class Poe1Exploration : IDisposable
                     }
                 }
                 if (end < 0) throw new InvalidOperationException("Unreachable exploration cell");
+                resume = false;
                 leg.Clear();
                 for (int v = end; v != path[^1];)
                 {
@@ -235,6 +238,8 @@ public sealed class Poe1Exploration : IDisposable
     Task<List<int>>? planning;
     CancellationTokenSource? cancel;
     List<int>? walk;
+    Poe1Goals.Connector? connector;
+    bool finished;
     int renderedCell = -1;
     PathCell[] rendered = [];
 
@@ -245,18 +250,23 @@ public sealed class Poe1Exploration : IDisposable
         cancel = null;
         planning = null;
         walk = null;
+        connector = null;
+        finished = false;
         renderedCell = -1;
         rendered = [];
         cursor = 0;
     }
 
-    public void Dispose() => Stop();
+    public void Dispose() { Stop(); SaveHistory(); }
 
     public ExplorationState? Update(Poe1Live.Frame frame, bool enabled, int percent, int range, int clearance)
     {
         if (terrain != frame.Map || generation != frame.Generation || !enabled)
         {
             Stop();
+            SaveHistory();
+            key = "";
+            recorded.Clear();
             terrain = frame.Map;
             generation = frame.Generation;
             section = null;
@@ -265,12 +275,14 @@ public sealed class Poe1Exploration : IDisposable
             last = -1;
         }
         if (!enabled || frame.Map is not { } map) return null;
+        if (key.Length == 0) OpenHistory(frame,map);
         ExplorationState State(string status, PathCell[]? points = null) =>
-            new(status,range,percent,section?.Visited ?? 0,section?.Total ?? 0,points ?? []);
+            new(status,range,percent,section?.Visited ?? 0,section?.Total ?? 0,points ?? [],key[..12],resumed,diskError);
         int w = map.Width, x = (int)frame.Grid.X, y = (int)frame.Grid.Y;
         if ((uint)x >= w || (uint)y >= map.Height || map.Walkable[y*w+x] == 0) return State("offGrid");
         int cell = y*w+x;
-        if (last != cell) history.Add(cell);
+        if (recorded.Add(cell)) { history.Add(cell); dirty = true; }
+        if (dirty && Environment.TickCount64 >= nextSave) SaveHistory();
         if (radius != range || goal != percent || margin != clearance)
         {
             Stop();
@@ -318,6 +330,7 @@ public sealed class Poe1Exploration : IDisposable
         }
         int remaining = (int)Math.Ceiling(current.Total*percent/100d)-current.Visited;
         if (remaining <= 0) { Stop(); return State("complete"); }
+        if (finished) return State("finished");
         if (planning is { IsCompleted: true })
         {
             if (!planning.IsCompletedSuccessfully) return State("error");
@@ -328,38 +341,54 @@ public sealed class Poe1Exploration : IDisposable
         {
             if (cell == renderedCell) return State("ready",rendered);
             int best = -1, distance = int.MaxValue;
-            for (int i = cursor; i < Math.Min(route.Count,cursor+Math.Max(64,range*2)); i++)
+            for (int i = cursor; i < Math.Min(route.Count,cursor+40); i++)
             {
                 int dx = route[i]%w-x, dy = route[i]/w-y;
                 int d = dx*dx+dy*dy;
-                if (d >= distance || d > range*range || !current.Clear(cell,route[i])) continue;
+                if (d >= distance || d > 36 || !current.Clear(cell,route[i])) continue;
                 best = i;
                 distance = d;
                 if (d == 0) break;
             }
-            if (best >= 0 && (best < route.Count-1 || distance > 0))
+            // The itinerary stays fixed. Only the short approach to the current
+            // waypoint changes when the player leaves the route.
+            var points = new List<PathCell> { new(x,y) };
+            if (best >= 0)
             {
+                connector = null;
                 cursor = best;
-                var points = new List<PathCell> { new(x,y) };
-                for (int i = best; i < route.Count; i++)
+                if (cursor == route.Count-1 && distance == 0)
                 {
-                    int v = route[i];
-                    if (i == best && v == cell) continue;
-                    if (i > best && i+1 < route.Count && route[i+1]-v == v-route[i-1]) continue;
-                    points.Add(new(v%w,v/w));
+                    finished = true;
+                    return State("finished");
                 }
-                renderedCell = cell;
-                rendered = points.ToArray();
-                return State("ready",rendered);
+                if (distance != 0) points.Add(new(route[cursor]%w,route[cursor]/w));
             }
-            Stop();
+            else
+            {
+                int anchor = route[cursor];
+                connector ??= new Poe1Goals.Connector(map,new(anchor%w,anchor/w),clearance);
+                string state = connector.Trace(new(x,y),out var bridge);
+                if (state != "ready") return State(state == "planning" ? "joining" : "offGrid");
+                points.AddRange(bridge.Skip(1));
+            }
+            for (int i = cursor+1; i < route.Count; i++)
+            {
+                int v = route[i];
+                if (i+1 < route.Count && route[i+1]-v == v-route[i-1]) continue;
+                points.Add(new(v%w,v/w));
+            }
+            renderedCell = cell;
+            rendered = points.ToArray();
+            return State("ready",rendered);
         }
         if (planning == null)
         {
             Stop();
             var token = (cancel = new()).Token;
             var coverage = new BitArray(current.Seen);
-            planning = Task.Run(() => current.Plan(cell,coverage,remaining,clearance,token),token);
+            bool resume = resumed || history.Count > 1;
+            planning = Task.Run(() => current.Plan(cell,coverage,remaining,clearance,resume,token),token);
         }
         return State("planning");
     }
