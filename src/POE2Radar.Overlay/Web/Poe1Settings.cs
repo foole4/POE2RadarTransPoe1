@@ -71,6 +71,7 @@ public sealed record Poe1Settings
     };
 
     public Poe1PanelOptions Panels { get; init; } = new();
+    public Platform.PlatformOptions Platform { get; init; } = new();
     public Poe1PluginOptions Plugins { get; init; } = new();
     public bool DetailedMonsters { get; init; } = true;
     public Dictionary<string,Poe1Style> Monsters { get; init; } = new()
@@ -93,7 +94,7 @@ public sealed record Poe1Settings
 
     public bool Show(Poe1Live.Dot dot) => Show(dot.Path) && Style(dot).Visible;
 
-    public bool Valid() => Panels?.Valid() == true && Plugins?.Valid() == true && Monsters is {Count:6} &&
+    public bool Valid() => Platform?.Valid()==true && Panels?.Valid() == true && Plugins?.Valid() == true && Monsters is {Count:6} &&
         new Poe1Settings().Monsters.Keys.All(k => Monsters.TryGetValue(k,out var m) && StyleValid(m,14)) &&
         LookAhead is >= 20 and <= 30 && MoveScale is >= 3 and <= 18 &&
         EdgeInset is >= 0 and <= 30 && VisionRadius is >= 10 and <= 150 && ExplorePercent is >= 80 and <= 100 &&

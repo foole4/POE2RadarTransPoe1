@@ -97,7 +97,7 @@ public sealed class Poe1Server : IDisposable
         }
         ctx.Response.Headers["X-Frame-Options"] = "DENY";
         ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
-        if (req.HttpMethod == "POST" && path is "/api/settings" or "/api/landmarks" or "/api/plugins" or "/api/panels")
+        if (req.HttpMethod == "POST" && path is "/api/settings" or "/api/landmarks" or "/api/plugins" or "/api/panels" or "/api/platform")
         {
             if (req.Headers["Origin"] != origin || req.ContentType?.Split(';')[0] != "application/json" ||
                 req.ContentLength64 < 1 || req.ContentLength64 > (path == "/api/landmarks" ? 8388608 : 1048576))
@@ -118,7 +118,12 @@ public sealed class Poe1Server : IDisposable
             }
             // Each page owns its settings, so an older map tab cannot undo plug-in changes.
             Poe1Settings next;
-            if (path == "/api/panels")
+            if (path == "/api/platform")
+            {
+                var options = JsonSerializer.Deserialize<Platform.PlatformOptions>(req.InputStream,Json) ?? throw new JsonException();
+                next = settings with { Platform=options };
+            }
+            else if (path == "/api/panels")
             {
                 var options = JsonSerializer.Deserialize<Poe1PanelOptions>(req.InputStream, Json) ?? throw new JsonException();
                 next = settings with { Panels = options };
@@ -131,7 +136,7 @@ public sealed class Poe1Server : IDisposable
             else
             {
                 var submitted = JsonSerializer.Deserialize<Poe1Settings>(req.InputStream, Json) ?? throw new JsonException();
-                next = submitted with { Plugins = settings.Plugins, Panels = settings.Panels };
+                next = submitted with { Platform=settings.Platform, Plugins = settings.Plugins, Panels = settings.Panels };
             }
             if (!next.Valid()) { ApiServer.Write(ctx, 400, "{}"); return; }
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
@@ -147,6 +152,11 @@ public sealed class Poe1Server : IDisposable
         var prefs = settings;
         switch (path)
         {
+            case "/platform": ApiServer.WriteHtml(ctx, ReadPage("Platform.html")); break;
+            case "/api/platform": Send(new { options=prefs.Platform, status=MoveStatus,
+                frame?.Name,frame?.InstanceId,frame?.AreaHash, frame?.TreeOffset,frame?.GridOffset,
+                x=frame?.Grid.X,y=frame?.Grid.Y,objects=frame?.Objects.Count,labels=view.Labels.Length,
+                panels=Panels?.Status,visited=frame?.Exploration?.Visited,total=frame?.Exploration?.Total });break;
             case "/api/affixes": ApiServer.Write(ctx,200,AffixData.Value); break;
             case "/panels": ApiServer.WriteHtml(ctx, PanelsPage); break;
             case "/api/panels": Send(new { options = prefs.Panels, snapshot = Panels }); break;

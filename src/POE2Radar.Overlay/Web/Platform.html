@@ -1,0 +1,56 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PoE1 · Центр управления</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101619;color:#ebede9;font:15px/1.55 system-ui}main{max-width:1150px;margin:auto;padding:24px}
+header,nav,.row{display:flex;gap:16px;align-items:center;flex-wrap:wrap}header,.row{justify-content:space-between}header{border-bottom:1px solid #344045;padding-bottom:18px}
+a,small,p{color:#aab9ba}a{text-decoration:none}a:hover,#status,#save{color:#7de4cb}h1,h2{margin:4px 0 12px}h1{font:36px Georgia;margin-top:27px}h2{font-size:19px}
+section{border:1px solid #344045;background:#192226;border-radius:14px;padding:22px;margin-top:16px}
+.cols{display:grid;grid-template-columns:1.4fr 1fr;gap:16px}.cols section{min-width:0}label{display:block;margin-top:10px}input,button,select{background:#0f171a;color:inherit;font:inherit;padding:8px;border:1px solid #415259;border-radius:7px;width:100%}input[type=checkbox]{width:auto;accent-color:#71dec0}button{cursor:pointer}
+kbd,header strong{color:#f2c581;letter-spacing:1px}kbd{border:1px solid #786346;padding:3px 9px;border-radius:6px}
+#cells{display:grid;grid-template-columns:repeat(12,1fr);gap:3px;margin-top:12px}#cells button{aspect-ratio:1;padding:0;color:#90a5aa;font:12px monospace}
+#cells button[aria-pressed=true]{background:#70462b;color:#ffdfaf;border-color:#dfa862}
+#apply{background:#7de4cb;color:#102319;font-weight:700;width:auto;padding:10px 24px}progress{width:100%;accent-color:#7de4cb}footer{margin-top:20px}#status{overflow-wrap:anywhere}
+@media(max-width:820px){.cols{display:block}main{padding:12px}section{padding:14px}}
+</style>
+<main>
+<header><strong>◆ &nbsp; POE 1 &nbsp; / &nbsp; PLATFORM</strong><nav><a href="/">Карта и маршруты</a><a href="/panels">Панели</a><a href="/plugins">Надписи</a></nav></header>
+<h1 id="zone">Подключение…</h1><small id="meta"></small>
+<section class="row"><div><small>Диспетчер ввода</small><div id="status" role="status">Ожидание</div></div><span><kbd>Esc</kbd> Остановить всё</span></section>
+<form id="form"><div class="cols">
+<section><div class="row"><h2>InventoryHelper</h2><kbd>F5</kbd></div>
+<label><input type="checkbox" id="inv"> Разрешить перенос из рюкзака</label>
+<label>Сундук<select id="stash"><option value="Stash">Личный</option><option value="Guild Stash">Гильдейский</option></select></label>
+<label>Папка<input id="folder" maxlength="64" placeholder="Оставьте пустым для отдельной вкладки"></label>
+<label>Вкладка<input id="tab" maxlength="64" placeholder="Точное название"></label>
+<p>Защищённые ячейки <span id="count"></span></p><div id="cells"></div>
+<p>Нажмите ячейку, чтобы защитить весь предмет, который её занимает. Оранжевые ячейки исключены из переноса.</p>
+<small>Ctrl + ЛКМ учитывает привязки типов предметов в игре. Отключите их перед переносом. Сначала проверьте на ненужном предмете.</small></section>
+<div><section><div class="row"><h2>Map</h2><kbd>F9</kbd></div>
+<label><input type="checkbox" id="map"> Исследовать и подбирать видимый лут</label>
+<p>Назначьте на Q только движение. Закройте панели игры. F10 показывает туман на карте Tab.</p>
+<progress id="progress" max="100" value="0"></progress><small id="percent"></small></section>
+<section><h2>Состояние ядра</h2><div id="data"></div><p id="panels"></p><small>Для проверки профиля закройте платформу и запустите tools/OffsetDoctor/run.bat в загруженной локации.</small></section></div></div>
+<footer class="row"><span id="save" role="status"></span><button id="apply" disabled>Сохранить настройки</button></footer></form>
+<p>Запуск по клавише только в игре. Повторное нажатие отменяет очередь. Автоматизация может нарушать правила игры.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id),locked=new Set();
+let loaded=false;
+function paint(){[...$('cells').children].forEach((b,i)=>b.setAttribute('aria-pressed',locked.has(i)));$('count').textContent=locked.size+' / 60'}
+for(let i=0;i<60;i++){let b=document.createElement('button');b.type='button';b.textContent=i+1;b.title='X '+(i%12+1)+' · Y '+(1+Math.floor(i/12));b.onclick=()=>{if(!locked.delete(i))locked.add(i);paint()};$('cells').append(b)}
+async function poll(){
+ try{
+ const r=await fetch('/api/platform',{cache:'no-store'});if(!r.ok)throw Error();
+ const d=await r.json(),o=d.options;
+ if(!loaded){$('inv').checked=o.inventory;$('map').checked=o.map;for(const k of ['stash','folder','tab'])$(k).value=o[k];o.locked.forEach(i=>locked.add(i));paint();loaded=true;$('apply').disabled=false}
+ $('zone').textContent=d.name||'Ожидание персонажа';$('meta').textContent='Instance '+(d.instanceId??'—')+' · Hash '+(d.areaHash??'—')+' · Grid '+(d.x?.toFixed(1)??'—')+' / '+(d.y?.toFixed(1)??'—');
+ $('status').textContent=d.status;$('data').textContent='Объекты '+(d.objects??0)+' · Надписи '+d.labels;
+ $('panels').textContent=d.panels||'Ожидание панелей';
+ const pct=d.total?100*d.visited/d.total:0;$('progress').value=pct;$('percent').textContent=d.total?'Исследовано '+pct.toFixed(2)+'%':'Исследование выключено или карта загружается'
+ }catch{$('status').textContent='Нет связи с ядром'}finally{setTimeout(poll,500)}
+}
+$('form').onsubmit=async e=>{e.preventDefault();const data={inventory:$('inv').checked,map:$('map').checked,locked:[...locked]};for(const k of ['stash','folder','tab'])data[k]=$(k).value.trim();
+if(data.inventory&&!data.tab){$('save').textContent='Укажите вкладку';return}
+try{const r=await fetch('/api/platform',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});if(!r.ok)throw Error();$('save').textContent='Сохранено'}catch{$('save').textContent='Ошибка сохранения'}}
+poll()
+</script></html>

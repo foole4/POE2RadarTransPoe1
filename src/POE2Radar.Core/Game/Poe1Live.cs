@@ -263,7 +263,7 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
     // A valid MSVC map must include this exact character, even if Entity.Id moved.
     int FindTree(ReadOnlySpan<byte> block, nint player)
     {
-        for (int i = 0x100; i + 16 <= block.Length; i += 8)
+        foreach (int i in Candidates(0x100,block.Length-16,Preferred.Tree))
         {
             var count = BitConverter.ToInt64(block[(i + 8)..]);
             if (count is < 1 or > 8192) continue;
@@ -303,14 +303,14 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
     // Search for tile dimensions and a matching packed grid, allowing the vector to move.
     Poe2Live.TerrainData? FindTerrain(ReadOnlySpan<byte> block, XY player)
     {
-        for (int i = 0x100; i + 16 <= block.Length; i += 8)
+        foreach (int i in Candidates(0x100,block.Length-16,Preferred.Dimensions))
         {
             long x = BitConverter.ToInt64(block[i..]), y = BitConverter.ToInt64(block[(i + 8)..]);
             if (x is < 1 or > 256 || y is < 1 or > 256) continue;
             int width = (int)x * 23, height = (int)y * 23, stride = (width + 1) / 2;
             if (player.X >= width || player.Y >= height) continue;
             if (hints.Count < 8) hints.Add($"tilesCandidate+0x{i:X}[{x}x{y}]");
-            for (int j = i + 16; j <= i + 0x180 && j + 24 <= block.Length; j += 8)
+            foreach (int j in Candidates(i+16,Math.Min(i+0x180,block.Length-24),Preferred.Grid))
             {
                 long start = BitConverter.ToInt64(block[j..]), end = BitConverter.ToInt64(block[(j + 8)..]);
                 if (start < 0x10000 || end <= start || end - start != stride * height ||

@@ -428,3 +428,6 @@ resources/
 /Poe1Landmarks.json.bak
 /Poe1Landmarks.json.*.invalid
 /Poe1Landmarks.json.*.tmp
+
+/tools/OffsetDoctor/log/
+/tools/OffsetDoctor/profiles/

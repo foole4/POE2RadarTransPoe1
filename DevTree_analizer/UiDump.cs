@@ -21,6 +21,7 @@ public partial class DevPlugin
     private Task<string> _dumpWrite;
     private string _dumpStatus = "";
     private bool _includeAllText;
+    private string _extraMode;
     private bool _deepDump, _panelDump, _panelFrames;
     private string _panelError = "";
 
@@ -31,6 +32,16 @@ public partial class DevPlugin
         if (_panelError.Length > 0) ImGui.TextUnformatted(_panelError);
         if (_dumpDue == 0 && _dumpWrite == null)
         {
+            _extraMode = null;
+            if (ImGui.Button("FullDump")) _extraMode="full";
+            ImGui.SameLine();
+            if (ImGui.Button("VisibleDump")) _extraMode="visible";
+            if (_extraMode!=null)
+            {
+                _dumpDue=Environment.TickCount64+3000;
+                _dumpStatus="";
+            }
+            ImGui.TextUnformatted("3s delay. May include private UI text. FullDump can pause the game.");
             if (ImGui.Button("Save UI dump (3s)"))
             {
                 _deepDump = _panelDump = false;
@@ -77,6 +88,16 @@ public partial class DevPlugin
             }
             if (_dumpDue == 0 || Environment.TickCount64 < _dumpDue) return;
             _dumpDue = 0;
+            if (_extraMode is string mode)
+            {
+                _extraMode=null;
+                object snapshot=mode=="visible" ? CaptureUiDump(true,true) : new {
+                    schema="poe1-full/1", tree=CaptureUiDump(true), panels=CapturePanels(true),
+                    roots=CaptureRoots()
+                };
+                _dumpWrite=Task.Run(()=>WriteUiDump(snapshot,mode));
+                return;
+            }
             object data = _deepDump ? new {
                 schema = "poe1-deep/1", panels = CapturePanels(true), tree = CaptureUiDump()
             } : _panelDump ? CapturePanels() : CaptureUiDump();
@@ -114,16 +135,16 @@ public partial class DevPlugin
         return file;
     }
 
-    private object CaptureUiDump()
+    private object CaptureUiDump(bool expanded=false,bool visibleOnly=false)
     {
-        const int maxNodes = 12000, maxLabels = 2048, maxChildren = 4096;
+        int maxNodes=expanded?80000:12000, maxLabels=expanded?12000:2048, maxChildren=expanded?16000:4096;
         var started = DateTimeOffset.UtcNow;
         var state = GameController.IngameState;
         var ui = state?.IngameUi;
         if (ui == null || ui.Address == 0) throw new InvalidOperationException("Load a character in PoE1 first.");
         var rootAddress = ui.Address;
         bool hidden = Settings.HideAddresses;
-        bool allText = _includeAllText;
+        bool allText = expanded || _includeAllText;
         var errors = new List<string>();
         int failed = 0;
         bool truncated = false;
@@ -204,9 +225,11 @@ public partial class DevPlugin
             {
                 if (entry == null) continue;
                 var el = Read("Label", () => entry.Label);
+                var shown=Read("Label.IsVisible",()=> (bool?)entry.IsVisible);
+                if(visibleOnly && (shown!=true || Read("Label.Element.IsVisible",()=>el?.IsVisible)!=true)) continue;
                 labels.Add(new {
                     source, address = Ref(entry), element = Enqueue(el,true),
-                    visible = Read("Label.IsVisible", () => (bool?)entry.IsVisible),
+                    visible = shown,
                     visibleLocal = Read("Label.IsVisibleLocal", () => (bool?)entry.IsVisibleLocal),
                     text = Read("Label.Text", () => Clip(el?.Text)),
                     box = Read("Label.Box", () => Rect(el)),
@@ -227,10 +250,12 @@ public partial class DevPlugin
             var children = Read("Children", () => el.Children.Take(maxChildren+1).ToArray());
             if (children?.Length > maxChildren) truncated = true;
             var childIds = children?.Take(maxChildren).Select(c => Enqueue(c,inLabels)).ToArray();
+            var shownNode=Read("IsVisible",()=> (bool?)el.IsVisible);
+            if(visibleOnly && shownNode!=true) continue;
             nodes.Add(new {
                 address = id, type = el.GetType().Name,
                 parent = Read("Parent", () => Ref(el.Parent)), children = childIds,
-                visible = Read("IsVisible", () => (bool?)el.IsVisible),
+                visible = shownNode,
                 visibleLocal = Read("IsVisibleLocal", () => (bool?)el.IsVisibleLocal),
                 box = Read("Box", () => Rect(el)),
                 text = includeText ? Read("Text", () => Clip(el.Text)) : null,
@@ -239,6 +264,8 @@ public partial class DevPlugin
             });
         }
 
+        if(visibleOnly) return new { schema="poe1-visible/1",started,finished=DateTimeOffset.UtcNow,
+            hidden,nodes,labels,truncated,failed,errors };
         // DevTree already compares pointers to known UI addresses in "Only visible
         // InGameUi". Report only exact matches, not the backing memory or other slots.
         var references = new List<object>();

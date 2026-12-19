@@ -18,6 +18,10 @@ internal static class Poe1Radar
     [DllImport("user32.dll")]
     static extern nint GetForegroundWindow();
 
+    [DllImport("user32.dll")] static extern bool GetClientRect(nint window,out ClientBounds rect);
+    [StructLayout(LayoutKind.Sequential)]
+    struct ClientBounds { public int Left,Top,Right,Bottom; }
+
     public static int Run(string[] args)
     {
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
@@ -50,6 +54,7 @@ internal static class Poe1Radar
             }
             if (ids.Count != 1)
             {
+                if(args.Contains("--doctor")) Platform.OffsetDoctor.Failure($"Matching clients: {ids.Count}");
                 Report(ids.Count == 0 ? "Open Path of Exile (Steam) and enter a zone first."
                     : "Multiple clients. Use run-poe1.bat --pid <number>.");
                 return 1;
@@ -60,6 +65,19 @@ internal static class Poe1Radar
             Report($"PID {client.Id} started {client.StartTime:O} module 0x{game.MainModuleBase:X} size 0x{game.MainModuleSize:X}");
             if (game.MainModuleSize < Poe1Live.Slot + 8) throw new InvalidOperationException("Unsupported Steam build.");
             var live = new Poe1Live(new MemoryReader(game).TryReadBytes, game.MainModuleBase);
+            using var runtime=args.Contains("--platform") ? new Platform.Runtime() : null;
+            if(runtime!=null)
+            {
+                using var exe=File.OpenRead(client.MainModule!.FileName);
+                string build=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                    exe));
+                Platform.OffsetDoctor.Load(live,build);
+                if(args.Contains("--doctor"))
+                {
+                    GetClientRect(client.MainWindowHandle,out var bounds);
+                    return Platform.OffsetDoctor.Run(live,build,bounds.Right,bounds.Bottom);
+                }
+            }
             var root = new DirectoryInfo(AppContext.BaseDirectory);
             while (root != null && !File.Exists(Path.Combine(root.FullName, "run-poe1.bat")))
                 root = root.Parent;
@@ -68,10 +86,11 @@ internal static class Poe1Radar
             using var site = new Poe1Server(Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PoE1Radar"), catalogDirectory: catalogDirectory);
             site.Start();
-            Report($"Dashboard: {site.Url} | Tab: map | F8: resync");
+            string home=site.Url+(runtime==null?"":"platform");
+            Report($"Dashboard: {home} | Tab: map | F8: resync");
             if (!args.Contains("--no-browser"))
             {
-                try { Process.Start(new ProcessStartInfo(site.Url) { UseShellExecute = true }); }
+                try { Process.Start(new ProcessStartInfo(home) { UseShellExecute = true }); }
                 catch (Exception e) { Report(e.Message); }
             }
             using var window = OverlayWindow.Create();
@@ -117,7 +136,7 @@ internal static class Poe1Radar
                     if (toggle.Update(active, Down(9), Down(0x77), Down(0x12) || Down(0x11) || Down(0x10)))
                         nextFrame = 0;
                     if (now < nextFrame && visible == active) { Thread.Sleep(2); continue; }
-                    nextFrame = now + (active ? (site.Settings.Plugins.Hotkeys || site.Settings.ExploreInput ? 16 : 55) : 400);
+                    nextFrame = now + (active ? (runtime!=null || site.Settings.Plugins.Hotkeys || site.Settings.ExploreInput ? 16 : 55) : 400);
                     var sampleStart = Stopwatch.GetTimestamp();
                     var frame = live.Sample(now);
                     if (active)
@@ -140,6 +159,15 @@ internal static class Poe1Radar
                         sampleSum = sampleMax = sampleCount = 0;
                     }
                     var settings = site.Settings;
+                    if(runtime!=null)
+                    {
+                        var p=settings.Plugins;
+                        settings=settings with {
+                            Explore=settings.Explore || settings.Platform.Map,
+                            Panels=settings.Panels with { Enabled=true,Interval=200,Absolute=false },
+                            Plugins=p with { Hotkeys=false, Signs=p.Signs with {Visible=true}, Loot=p.Loot with {Visible=true} }
+                        };
+                    }
                     if (frame != null)
                     {
                         var rules = site.Goals;
@@ -161,20 +189,30 @@ internal static class Poe1Radar
                     plugins.UpdatePanels(live,now,frame?.Generation,tracked,window.Width,window.Height,settings.Panels);
                     site.Panels = plugins.Panels;
                     plugins.Update(live, now, frame?.Generation, tracked && frame != null, window.Width, window.Height, settings.Plugins, window.OriginX, window.OriginY);
-                    movement.Tick(explorer,hwnd,tracked && Environment.TickCount64-now < 500,
-                        frame,plugins.Panels,settings,window.OriginX,window.OriginY,window.Width,window.Height);
-                    site.MoveStatus = movement.Status;
-                    if (lastMove != movement.Status)
+                    if(runtime!=null)
                     {
-                        lastMove = movement.Status;
-                        Report($"F9 {lastMove} grid={frame?.Grid} explore={frame?.Exploration?.Status} visited={frame?.Exploration?.Visited}/{frame?.Exploration?.Total}");
+                        runtime.Tick(hwnd,tracked && Environment.TickCount64-now<500,frame,plugins.Panels,
+                            plugins.Labels,live,explorer,settings,window.OriginX,window.OriginY,window.Width,window.Height,now);
+                        site.MoveStatus=runtime.Status;
+                        if(lastMove!=runtime.Status) { lastMove=runtime.Status; Report("Platform · "+lastMove); }
                     }
-                    input.Tick(hwnd,tracked && !toggle.Open && !movement.Held,frame?.Generation,Environment.TickCount64,
-                        window.OriginX,window.OriginY,window.Width,window.Height,plugins.Labels,settings.Plugins,plugins.FrameStart,live);
-                    if (settings.Plugins.Hotkeys && lastInput != input.Status)
+                    else
                     {
-                        lastInput = input.Status;
-                        log.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {lastInput} · {plugins.Status}{sampleInfo}");
+                        movement.Tick(explorer,hwnd,tracked && Environment.TickCount64-now < 500,
+                            frame,plugins.Panels,settings,window.OriginX,window.OriginY,window.Width,window.Height);
+                        site.MoveStatus = movement.Status;
+                        if (lastMove != movement.Status)
+                        {
+                            lastMove = movement.Status;
+                            Report($"F9 {lastMove} grid={frame?.Grid} explore={frame?.Exploration?.Status} visited={frame?.Exploration?.Visited}/{frame?.Exploration?.Total}");
+                        }
+                        input.Tick(hwnd,tracked && !toggle.Open && !movement.Held,frame?.Generation,Environment.TickCount64,
+                            window.OriginX,window.OriginY,window.Width,window.Height,plugins.Labels,settings.Plugins,plugins.FrameStart,live);
+                        if (settings.Plugins.Hotkeys && lastInput != input.Status)
+                        {
+                            lastInput = input.Status;
+                            log.WriteLine($"{DateTime.Now:HH:mm:ss.fff} {lastInput} · {plugins.Status}{sampleInfo}");
+                        }
                     }
                     site.Publish(frame, live.Status, toggle.Open, plugins.Status + sampleInfo +
                         (settings.Plugins.Hotkeys ? " · " + input.Status : ""), plugins.Labels, plugins.OffscreenLabels);
@@ -225,6 +263,7 @@ internal static class Poe1Radar
         }
         catch (Exception ex)
         {
+            if(args.Contains("--doctor")) Platform.OffsetDoctor.Failure(ex.Message);
             Report(ex.ToString());
             return 1;
         }

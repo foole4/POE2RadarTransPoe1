@@ -57,7 +57,7 @@ internal sealed class Poe1ExploreInput : IDisposable
         Status = held ? "Не удалось отпустить Q" : reason;
     }
 
-    static XY? Aim(Poe1Live.Frame frame,int distance)
+    internal static XY? Aim(Poe1Live.Frame frame,int distance)
     {
         if (frame.Map is not { } map || frame.Exploration is not { Status:"ready" } plan || plan.Points.Length < 2) return null;
         var origin = frame.Grid;
