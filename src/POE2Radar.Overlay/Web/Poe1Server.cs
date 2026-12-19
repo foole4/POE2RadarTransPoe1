@@ -170,13 +170,14 @@ public sealed class Poe1Server : IDisposable
                 {
                     session, view.Status, view.MapOpen, frame?.Code, frame?.Name, frame?.Generation, frame?.Route,
                     frame?.Routes, frame?.Exploration, moveStatus = MoveStatus, rooms = frame?.Rooms, frame?.TileStatus, tileCount = frame?.Tiles.Count,
+                    frame?.InstanceId, frame?.AreaHash, worldX=frame?.World.X, worldY=frame?.World.Y,
                     x = frame?.Grid.X, y = frame?.Grid.Y, width = frame?.Map?.Width, height = frame?.Map?.Height,
                     tree = frame?.TreeOffset, gridVector = frame?.GridOffset,
                     exits = frame?.KnownExits.Select(d => new { d.Path, x = d.Grid?.X, y = d.Grid?.Y }),
                     objects = frame?.Objects.Select(d => new
                     {
                         d.Path, d.Item, d.DisplayName, d.Rarity, d.Hp, d.MaxHp, category = Poe1Settings.Category(d.Path), visible = prefs.Show(d),
-                        x = d.Grid?.X, y = d.Grid?.Y,
+                        worldX=d.World?.X, worldY=d.World?.Y, x = d.Grid?.X, y = d.Grid?.Y,
                         distance = d.Grid is { } p ? XY.Distance(p, frame.Grid) : (float?)null
                     })
                 });

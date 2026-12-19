@@ -13,6 +13,8 @@ namespace DevTree;
 
 public partial class DevPlugin
 {
+    private (uint hash,uint id,int[][] hits)? identitySample;
+
     private static readonly InventoryIndex[] PanelSlots = {
         InventoryIndex.PlayerInventory, InventoryIndex.Helm, InventoryIndex.Amulet,
         InventoryIndex.Chest, InventoryIndex.LWeapon, InventoryIndex.RWeapon,
@@ -271,6 +273,40 @@ public partial class DevPlugin
         };
         const string tab = "Name VisibleIndex TabType RemoveOnly IsHidden Flags Affinity";
         var nav = new ElementSnapshot(Id);
+        object Calibrate()
+        {
+            var data = state.Data;
+            var area = _diagnosticArea;
+            if (area == null || data.Address<=0 || server.Address<=0) return null;
+            uint Field(string name) => unchecked((uint)Convert.ToInt64(area.GetType().GetProperty(name)?.GetValue(area)));
+            uint hash = Field("Hash"), id = Field("InstanceId");
+            if (hash==0 || id==0) return null;
+            var a = ui.M.ReadPointersArray(data.Address,data.Address+8192).ToArray();
+            var b = ui.M.ReadPointersArray(server.Address,server.Address+4096).ToArray();
+            int[] Match(long[] words,uint value) => Enumerable.Range(0,words.Length*2)
+                .Where(i=>unchecked((uint)(words[i/2]>>(32*(i%2))))==value).Select(i=>i*4).ToArray();
+            int[] Links(long[] words,long target) => Enumerable.Range(0,words.Length)
+                .Where(i=>words[i]==target).Select(i=>i*8).ToArray();
+            int[][] hits = { Match(a,hash), Links(a,server.Address), Match(b,id), Links(b,data.Address) };
+            bool saved=false;
+            if (hits.All(h=>h.Length>0) && state.Data.Address==data.Address)
+            {
+                if (identitySample is { } prior && prior.hash!=hash && prior.id!=id)
+                {
+                    var common = hits.Select((h,i)=>h.Intersect(prior.hits[i]).ToArray()).ToArray();
+                    if (common.All(h=>h.Length==1))
+                    {
+                        var dir=System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"PoE1Radar");
+                        System.IO.Directory.CreateDirectory(dir);
+                        System.IO.File.WriteAllText(System.IO.Path.Combine(dir,"IdentityOffsets.json"),
+                            System.Text.Json.JsonSerializer.Serialize(common.Select(h=>h[0]).ToArray()));
+                        saved=true;
+                    }
+                }
+                identitySample=(hash,id,hits);
+            }
+            return new { hash,id,hits,saved };
+        }
         var navigation = nav.Navigation(ui);
         object AreaValues(object source)
         {
@@ -336,6 +372,7 @@ public partial class DevPlugin
                     tile.Name, tile.Path, x = tile.Coordinate.X, y = tile.Coordinate.Y
                 })
             }),
+            identityOffsets = deep ? Safe("IdentityOffsets", Calibrate) : null,
             mapIdentity = !deep ? null : Safe("MapIdentity", () => new {
                 area = AreaValues(_diagnosticArea), stateFields = AreaValues(state),
                 world = AreaValues(state.GetType().GetProperty("Data")?.GetValue(state)),

@@ -12,6 +12,7 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
         Info = Poe1Offsets.Info, Character = Poe1Offsets.Character;
     public sealed record Dot(string Path, XY? Grid)
     {
+        public XY? World { get; init; }
         internal nint Address { get; init; }
         public GroundItem? Item { get; init; }
         public string DisplayName => Item?.Display ?? Path.Split('/').Last();
@@ -23,6 +24,9 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
     public sealed record Frame(string Code, XY Grid, IReadOnlyList<Dot> Objects,
         Poe2Live.TerrainData? Map, int TreeOffset, int GridOffset, uint Generation, string Name)
     {
+        public XY World { get; init; }
+        public int? InstanceId { get; init; }
+        public uint? AreaHash { get; init; }
         public IReadOnlyList<string?> RawTiles { get; init; } = [];
         public byte[] PackedTerrain { get; init; } = [];
         public IReadOnlyList<RoomHint> Rooms { get; init; } = [];
@@ -41,6 +45,7 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
     int treeOffset, gridOffset;
     long nextSearch, nextObjects;
     uint generation;
+    (int? Id,uint? Hash) identity;
     Poe2Live.TerrainData? map;
     List<Dot> objects = [];
     public string Diagnostics { get; private set; } = "";
@@ -104,18 +109,40 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
         return -1;
     }
 
-    XY? ObjectGrid(nint entity, int renderOffset)
+    static int[]? LoadIdentity()
+    {
+        try
+        {
+            var file=System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"PoE1Radar","IdentityOffsets.json");
+            var v=System.Text.Json.JsonSerializer.Deserialize<int[]>(File.ReadAllText(file));
+            return v is { Length:4 } && v.All(x=>x>=0 && x%4==0) && v[0]<=8188 && v[1]<=8184 &&
+                v[2]<=4092 && v[3]<=4088 && v[1]%8==0 && v[3]%8==0 ? v : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { return null; }
+    }
+    readonly int[]? identityOffsets=LoadIdentity();
+    (int? Id,uint? Hash) Identity(nint area)
+    {
+        if (identityOffsets is not { } v) return default;
+        var server=Ptr(area+v[1]);
+        if (server==0 || Ptr(server+v[3])!=area) return default;
+        int id=Value<int>(server+v[2]);
+        uint hash=Value<uint>(area+v[0]);
+        return id!=0 && hash!=0 ? (id,hash) : default;
+    }
+
+    XY? ObjectWorld(nint entity, int renderOffset)
     {
         var position = Value<XY>(Component(entity, 0) + 0x2B8);
         if (renderOffset != 0)
         {
             var render = Value<XY>(Component(entity, RenderIndex(entity)) + renderOffset);
-            if (Valid(render)) return render / Poe2.WorldToGridRatio;
+            if (Valid(render)) return render;
         }
         if (!Valid(position)) return null;
         var grid = position / Poe2.WorldToGridRatio;
         // Only accept the unnamed fallback for pairs on grid-cell centres.
-        return Math.Abs(grid.X % 1 - .5f) < .01f && Math.Abs(grid.Y % 1 - .5f) < .01f ? grid : null;
+        return Math.Abs(grid.X % 1 - .5f) < .01f && Math.Abs(grid.Y % 1 - .5f) < .01f ? position : null;
     }
 
     nint ReadArea() => Ptr(Ptr(Ptr(Ptr(moduleBase + Slot) + Current)) + Area);
@@ -133,9 +160,11 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
             zone = default;
             return null;
         }
-        if (zone != (area, player, code))
+        var sampleIdentity = Identity(area);
+        if (zone != (area, player, code) || (sampleIdentity.Id.HasValue && sampleIdentity != identity))
         {
             zone = (area, player, code);
+            identity = sampleIdentity;
             generation++;
             entityPaths.Clear();
             entityIds.Clear();
@@ -210,7 +239,8 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
                     if (path.StartsWith("Metadata/", StringComparison.Ordinal))
                     {
                         entityPaths[entity] = path;
-                        var dot = new Dot(path, ObjectGrid(entity, renderOffset)) { Address = entity };
+                        var world = ObjectWorld(entity,renderOffset);
+                        var dot = new Dot(path, world / Poe2.WorldToGridRatio) { Address = entity, World = world };
                         if (path.Contains("WorldItem", StringComparison.OrdinalIgnoreCase))
                             dot = dot with { Item = ReadGroundItem(entity) };
                         objects.Add(path.StartsWith("Metadata/Monsters/", StringComparison.OrdinalIgnoreCase)
@@ -227,7 +257,7 @@ public sealed partial class Poe1Live(Poe1Live.ReadMemory read, nint moduleBase)
         }
         Status = "Tracking";
         return new(code, grid, objects, map, treeOffset, gridOffset, generation, areaName)
-            { RawTiles = rawTiles, PackedTerrain = packedTerrain, Rooms = rooms, Tiles = tiles, TileStatus = tileStatus };
+            { InstanceId=identity.Id, AreaHash=identity.Hash, World=b, RawTiles = rawTiles, PackedTerrain = packedTerrain, Rooms = rooms, Tiles = tiles, TileStatus = tileStatus };
     }
 
     // A valid MSVC map must include this exact character, even if Entity.Id moved.

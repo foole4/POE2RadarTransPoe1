@@ -105,7 +105,7 @@ header a{color:var(--gold)}header{flex-wrap:wrap}
 </header>
 <main>
 <div class="hero"><div><div class="tag" id="areaCode">Локация</div><h1 id="area">Ожидание персонажа</h1></div>
-<div class="stats"><div><small>Позиция X / Y</small><b id="pos">—</b></div><div><small>Сетка</small><b id="grid">—</b></div><div><small>С координатами</small><b id="located">—</b></div></div></div>
+<div class="stats"><div><small>GridPos · X / Y</small><b id="pos">—</b><small>Мир · X / Y</small><b id="worldPos">—</b></div><div><small>Сетка</small><b id="grid">—</b></div><div><small>С координатами</small><b id="located">—</b></div></div></div>
 <div class="layout">
 <section class="map" id="mapBox">
 <div class="toolbar"><h2>Карта</h2><div class="row"><button id="near" class="active">Вокруг игрока</button><button id="all">Вся зона</button></div></div>
@@ -225,7 +225,7 @@ header a{color:var(--gold)}header{flex-wrap:wrap}
 <section class="list">
 <div class="toolbar"><div class="row"><h2>Объекты</h2><small id="total"></small></div>
 <div class="row"><label><input type="checkbox" id="hiddenRows">Включая скрытые</label><select id="kind" aria-label="Категория"><option value="">Все категории</option></select><input id="query" type="search" placeholder="Имя или путь" aria-label="Поиск объектов"></div></div>
-<div class="tablebox"><table><thead><tr><th>Объект</th><th>Категория</th><th>Клеток</th><th>X / Y</th><th>Путь</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="tablebox"><table><thead><tr><th>Объект</th><th>Категория</th><th>Клеток</th><th>GridPos</th><th>Мир X / Y</th><th>Путь</th></tr></thead><tbody id="rows"></tbody></table></div>
 </section>
 <footer id="diagnostics"></footer>
 </main>
@@ -337,12 +337,12 @@ function list(){
     if(!shown(o))row.style.opacity=.55;
     const type=o.category==='monster'?(o.hp===0?'Труп · ':'')+rarities[o.rarity??'Unknown']+
       (o.hp==null?' · HP ?':' · '+o.hp+'/'+o.maxHp):names[o.category];
-    const cells=[o.displayName,o.item?'Лут':type,o.distance?.toFixed(1)??'—',o.x==null?'—':o.x.toFixed(1)+' / '+o.y.toFixed(1),[o.path,o.item?.metadata,o.item?.icon].filter(Boolean).join(' · ')];
+    const cells=[o.displayName,o.item?'Лут':type,o.distance?.toFixed(1)??'—',o.x==null?'—':o.x.toFixed(1)+' / '+o.y.toFixed(1),o.worldX==null?"—":o.worldX.toFixed(1)+" / "+o.worldY.toFixed(1),[o.path,o.item?.metadata,o.item?.icon].filter(Boolean).join(' · ')];
     for(const text of cells)row.insertCell().textContent=text;
     row.cells[1].style.color=markerStyle(o).color;fragment.append(row);
   }
   if(!items.length){
-    const cell=document.createElement('td');cell.colSpan=5;cell.textContent='Нет подходящих объектов';
+    const cell=document.createElement('td');cell.colSpan=6;cell.textContent='Нет подходящих объектов';
     const row=document.createElement('tr');row.append(cell);fragment.append(row);
   }
   $('rows').replaceChildren(fragment);
@@ -1011,6 +1011,8 @@ async function poll(){
     $('connection').classList.remove('off');$('connection').textContent=frame.code?'В игре':'Ожидание';
     $('area').textContent=frame.name||'Ожидание персонажа';
     $('areaCode').textContent=frame.code||'Локация';
+    $('worldPos').textContent=frame.worldX==null?'—':frame.worldX.toFixed(1)+' / '+frame.worldY.toFixed(1);
+    if(frame.code)$('areaCode').textContent+=frame.instanceId==null?' · ID неизвестен':' · ID '+frame.instanceId+' · Hash '+frame.areaHash;
     $('pos').textContent=frame.code?frame.x.toFixed(1)+' / '+frame.y.toFixed(1):'—';
     $('grid').textContent=frame.width?frame.width+' × '+frame.height:'—';
     $('located').textContent=frame.objects?frame.objects.filter(o=>o.x!=null).length+' / '+frame.objects.length:'—';

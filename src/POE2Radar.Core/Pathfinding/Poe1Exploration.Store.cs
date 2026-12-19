@@ -18,6 +18,11 @@ public sealed partial class Poe1Exploration
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(System.Text.Encoding.UTF8.GetBytes(frame.Code));
+        if (frame.InstanceId is int id && frame.AreaHash is uint areaHash)
+        {
+            hash.AppendData(BitConverter.GetBytes(id));
+            hash.AppendData(BitConverter.GetBytes(areaHash));
+        }
         hash.AppendData(BitConverter.GetBytes(map.Width));
         hash.AppendData(BitConverter.GetBytes(map.Height));
         hash.AppendData(frame.PackedTerrain.Length > 0 ? frame.PackedTerrain : map.Walkable);

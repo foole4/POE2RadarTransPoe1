@@ -1,4 +1,13 @@
 {
+  "mapIdentity": {
+    "profile": "%LOCALAPPDATA%/PoE1Radar/IdentityOffsets.json",
+    "orderBytes": ["IngameData.CurrentAreaHash u32", "IngameData.ServerData ptr", "ServerData.InstanceId i32", "ServerData.IngameData ptr"],
+    "calibration": "DevTree deep x2, разные экземпляры в одном сеансе. Только уникальные совпадения. Перезапустить радар.",
+    "layoutHintsOnly": ["0x2C","0xA0","0x10","0x08"],
+    "warning": "Marshal.OffsetOf не подтверждает адрес в клиенте. После патча повторить калибровку.",
+    "worldXY": "player component[10]+0x120, objects Render or component[0]+0x2B8",
+    "gridXY": "WorldXY / (250 / 23), fractional"
+  },
   "about": {
     "game": "PathOfExileSteam.exe · PoE1 x64",
     "purpose": "Справочник для поиска. Не загружается радаром. Смещения в байтах относительно указанной базы. ptr — чтение 8-байтного указателя, XY — пара float32. Индексы children и компонентов десятичные с нуля.",
